@@ -1,7 +1,13 @@
-using QuantumSatelliteTools
-using Documenter
+using Documenter: DocMeta, deploydocs, makedocs
 
-DocMeta.setdocmeta!(QuantumSatelliteTools, :DocTestSetup, :(using QuantumSatelliteTools); recursive=true)
+using QuantumSatelliteTools
+
+DocMeta.setdocmeta!(
+    QuantumSatelliteTools,
+    :DocTestSetup,
+    :(using QuantumSatelliteTools);
+    recursive=true
+)
 
 makedocs(;
     modules=[QuantumSatelliteTools],
