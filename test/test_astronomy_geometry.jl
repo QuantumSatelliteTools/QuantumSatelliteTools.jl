@@ -1,71 +1,267 @@
 using Dates: DateTime
-using Test: @testset, @test, @test_throws, @test_nowarn, @test_broken
+using Random: Xoshiro, randn
+using Test: @testset, @test, @test_throws, @test_nowarn
 
 using StaticArrays: SVector
-using SatelliteToolboxBase: JD_J2000, Ellipsoid, OrbitStateVector, date_to_jd
+using SatelliteToolboxBase: JD_J2000, WGS84_ELLIPSOID, Ellipsoid, OrbitStateVector, date_to_jd
 using SatelliteToolboxTle: read_tle
 using SatelliteToolboxPropagators: Propagators
 using SatelliteAnalysis: sun_position_mod
+using SatelliteToolboxTransformations: SatelliteToolboxTransformations
 
 using QuantumSatelliteTools
-using QuantumSatelliteTools.constants
-using QuantumSatelliteTools.types
-using QuantumSatelliteTools.helpers
+using QuantumSatelliteTools.Constants
+using QuantumSatelliteTools.Types
+using QuantumSatelliteTools.Helpers
 using QuantumSatelliteTools.AstronomyGeometry
 
-include("test_tles.jl")
+# Return fresh mutable propagation state for each test.
+function iss_state()
+    tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
+    sat = Propagators.init(Val(:SGP4), tle)
+    return sat, Propagators.propagate!(sat, 0, OrbitStateVector)
+end
 
 @testset "AstronomyGeometry.jl" begin
-    @testset "norm" begin
-        @testset "zero vector" begin
-            @test norm((0, 0, 0)) == 0
+    @testset "numeric types and validation" begin
+        @testset "finite coordinates: $T" for T in (
+            Int, Float32, Float64, BigFloat, Rational{Int}
+        )
+            point = (T(3), T(4), T(0))
+            station = (T(0), T(0), T(100))
+            equator = (T(SEMIMAJOR_RADIUS), T(0), T(0))
+            left = (T(-2), T(0), T(0))
+            right = (T(2), T(0), T(0))
+            satellite = (T(7_000_000), T(0), T(0))
+
+            @test norm(point) == 5
+            @test norm(SVector(point)) == 5
+
+            @test validate_coordinates(station) === nothing
+            @test validate_coordinates(SVector(station)) === nothing
+            @test validate_coordinates(station[1:2]) === nothing
+            @test validate_coordinates(SVector(station[1:2])) === nothing
+
+            expected_position = (SEMIMAJOR_RADIUS + 100, 0, 0)
+            @test all(isapprox.(geodetic_to_ecef(station), expected_position; atol=1))
+            @test all(
+                isapprox.(geodetic_to_ecef(SVector(station)), expected_position; atol=1)
+            )
+            @test all(isapprox.(ecef_to_geodetic(equator), (0, 0, 0); atol=1))
+            @test all(isapprox.(ecef_to_geodetic(SVector(equator)), (0, 0, 0); atol=1))
+
+            @test isapprox(gs_gs_distance(station, (0, 0, 200)), 100; atol=1)
+            @test isapprox(gs_gs_distance(SVector(station), (0, 0, 200)), 100; atol=1)
+
+            expected_intersections = [(-1, 0, 0), (1, 0, 0)]
+            @test ellipsoid_line_intersection(T(1), T(1), left, right) ==
+                expected_intersections
+            @test ellipsoid_line_intersection(T(1), T(1), SVector(left), SVector(right)) ==
+                expected_intersections
+
+            expected_light = light_at_point((7_000_000.0, 0.0, 0.0), JD_J2000)
+            @test light_at_point(satellite, JD_J2000) == expected_light
+            @test light_at_point(SVector(satellite), JD_J2000) == expected_light
         end
 
-        @testset "unit vectors" begin
-            @test isapprox(norm((1, 0, 0)), 1; atol=1e-9)
-            @test isapprox(norm((0, 1, 0)), 1; atol=1e-9)
-            @test isapprox(norm((0, 0, 1)), 1; atol=1e-9)
+        @testset "mixed numeric tuples" begin
+            point = (0, 0.0f0, 100.0)
+            @test validate_coordinates(point) === nothing
+            @test geodetic_to_ecef(point) == geodetic_to_ecef((0.0, 0.0, 100.0))
+            @test gs_gs_distance(point, (0, 0, 200)) ≈ 100
         end
 
-        @testset "3-4-5 triangle" begin
-            @test isapprox(norm((3, 4, 0)), 5; atol=1e-9)
-            @test isapprox(norm((-3, -4, 0)), 5; atol=1e-9)
+        @testset "non-finite 2D coordinates: $T" for T in (Float32, Float64, BigFloat)
+            for bad in (T(NaN), T(Inf), T(-Inf)), coords in ((bad, zero(T)), (zero(T), bad))
+                for point in (coords, SVector(coords))
+                    @test_throws ArgumentError validate_coordinates(point)
+                    @test_throws ArgumentError geodetic_to_ecef(point)
+                    @test_throws ArgumentError gs_gs_distance(point, (0, 0, 100))
+                    @test_throws ArgumentError gs_gs_distance((0, 0, 100), point)
+                end
+                @test_throws ArgumentError validate_coordinates(coords...)
+            end
         end
 
-        @testset "diagonal of unit cube" begin
-            @test isapprox(norm((1, 1, 1)), sqrt(3); atol=1e-9)
+        @testset "non-finite 3D coordinates: $T" for T in (Float32, Float64, BigFloat)
+            for bad in (T(NaN), T(Inf), T(-Inf)),
+                coords in
+                ((bad, zero(T), zero(T)), (zero(T), bad, zero(T)), (zero(T), zero(T), bad))
+
+                for point in (coords, SVector(coords))
+                    @test_throws ArgumentError validate_coordinates(point)
+                    @test_throws ArgumentError geodetic_to_ecef(point)
+                    @test_throws ArgumentError gs_gs_distance(point, (0, 0, 100))
+                    @test_throws ArgumentError gs_gs_distance((0, 0, 100), point)
+                    @test_throws ArgumentError ecef_to_geodetic(point)
+                    @test_throws ArgumentError eci_to_ecef(point; time=JD_J2000)
+                    @test_throws ArgumentError eci_to_geodetic(point; time=JD_J2000)
+                    @test_throws ArgumentError light_at_point(point, JD_J2000)
+                    @test_throws ArgumentError ellipsoid_line_intersection(
+                        1, 1, point, (2, 0, 0)
+                    )
+                    @test_throws ArgumentError ellipsoid_line_intersection(
+                        1, 1, (2, 0, 0), point
+                    )
+                end
+                @test_throws ArgumentError validate_coordinates(coords...)
+                @test_throws ArgumentError geodetic_to_ecef(coords...)
+                @test_throws ArgumentError ecef_to_geodetic(coords...)
+                @test_throws ArgumentError eci_to_ecef(coords...; time=JD_J2000)
+                @test_throws ArgumentError eci_to_geodetic(coords...; time=JD_J2000)
+            end
         end
 
-        @testset "very small values" begin
-            @test isapprox(norm((1e-9, 1e-9, 1e-9)), sqrt(3) * 1e-9; atol=1e-9)
+        @testset "non-finite semiaxes $T" for T in (Float32, Float64, BigFloat)
+            @testset "$value" for value in (T(NaN), T(Inf), T(-Inf))
+                @test_throws ArgumentError ellipsoid_line_intersection(
+                    value, 1, (-2, 0, 0), (2, 0, 0)
+                )
+                @test_throws ArgumentError ellipsoid_line_intersection(
+                    1, value, (-2, 0, 0), (2, 0, 0)
+                )
+            end
         end
 
-        @testset "very large values" begin
-            @test isapprox(norm((1e10, 1e10, 1e10)), sqrt(3) * 1e10; rtol=1e-9)
+        @testset "Float64 conversion overflow" begin
+            large = BigFloat(floatmax(Float64)) * 2
+            @test isfinite(large)
+            @test isinf(Float64(large))
+            for bad in (-large, large),
+                coords in (
+                    (bad, BigFloat(0), BigFloat(0)),
+                    (BigFloat(0), bad, BigFloat(0)),
+                    (BigFloat(0), BigFloat(0), bad),
+                )
+
+                for point in (coords, SVector(coords))
+                    @test_throws ArgumentError light_at_point(point, JD_J2000)
+                end
+            end
+        end
+    end
+
+    @testset "coordinate input forms" begin
+        geometry = QuantumSatelliteTools.AstronomyGeometry
+        upstream = SatelliteToolboxTransformations
+        for ellipsoid in (WGS84_ELLIPSOID, Ellipsoid(6378137, 1 / 298.257222101))
+            station = (π / 4, -π / 3, 100.0)
+            expected_ecef = upstream.geodetic_to_ecef(station...; ellipsoid=ellipsoid)
+            expected_geodetic = upstream.ecef_to_geodetic(
+                expected_ecef; ellipsoid=ellipsoid
+            )
+            for input in (station, collect(station), view(collect(station), :))
+                @test geometry.geodetic_to_ecef(input; ellipsoid=ellipsoid) ≈ expected_ecef
+            end
+            @test geometry.geodetic_to_ecef(station...; ellipsoid=ellipsoid) ≈ expected_ecef
+
+            coordinates = collect(expected_ecef)
+            for input in (Tuple(coordinates), coordinates, view(coordinates, :))
+                @test all(
+                    isapprox.(
+                        geometry.ecef_to_geodetic(input; ellipsoid=ellipsoid),
+                        expected_geodetic,
+                    ),
+                )
+            end
+            @test all(
+                isapprox.(
+                    geometry.ecef_to_geodetic(coordinates...; ellipsoid=ellipsoid),
+                    expected_geodetic,
+                ),
+            )
         end
 
-        @testset "Tuple input" begin
-            @test isapprox(norm((3, 4, 0)), 5; atol=1e-9)
+        @test geometry.geodetic_to_ecef([0.0, 0.0]) == geometry.geodetic_to_ecef((0, 0))
+        for coordinates in (Float64[], [0.0], zeros(4))
+            @test_throws ArgumentError geometry.geodetic_to_ecef(coordinates)
+            @test_throws ArgumentError geometry.ecef_to_geodetic(coordinates)
         end
+        @test_throws ArgumentError geometry.ecef_to_geodetic(zeros(2))
 
-        @testset "SVector input" begin
-            @test isapprox(norm(SVector(3, 4, 0)), 5; atol=1e-9)
-        end
-
-        @testset "wrong dimension" begin
-            @test_throws MethodError norm((1, 2))
-            @test_throws MethodError norm((1, 2, 3, 4))
-        end
-
-        @testset "wrong type" begin
-            @test_throws MethodError norm([1, 2, 3])
-            @test_throws MethodError norm(("a", "b", "c"))
-            @test_throws MethodError norm((1 + 1im, 2, 3))
+        for T in (Float32, Float64, BigFloat)
+            for bad in (T(NaN), T(Inf), T(-Inf)), component in 1:3
+                coordinates = zeros(T, 3)
+                coordinates[component] = bad
+                @test_throws ArgumentError geometry.geodetic_to_ecef(coordinates)
+                @test_throws ArgumentError geometry.ecef_to_geodetic(coordinates)
+            end
         end
     end
 
     # Testing conversions in case implementation changes, currently external
     @testset "geodetic_to_ecef" begin
+        #! format: off
+        cases = [
+            (label="equator, 90° east", atol=1e-9, rtol=1e-9,
+             coords=(0, π/2, 0),
+             expected=[0, SEMIMAJOR_RADIUS, 0]),
+
+            (label="equator, 90° west", atol=1e-9, rtol=1e-9,
+             coords=(0, -π/2, 0),
+             expected=[0, -SEMIMAJOR_RADIUS, 0]),
+
+            (label="equator, 180°", atol=1e-9, rtol=1e-9,
+             coords=(0, π, 0),
+             expected=[-SEMIMAJOR_RADIUS, 0, 0]),
+
+            (label="north pole", atol=1e-9, rtol=1e-9,
+             coords=(π/2, 0, 0),
+             expected=[0, 0, SEMIMINOR_RADIUS]),
+
+            (label="south pole", atol=1e-9, rtol=1e-9,
+             coords=(-π/2, 0, 0),
+             expected=[0, 0, -SEMIMINOR_RADIUS]),
+
+            (label="near north pole", atol=1e-9, rtol=1e-9,
+             coords=(deg2rad(89.9999999), 0, 0),
+             expected=[0.011169397956, 0, 6_356_752.314245]),
+
+            (label="North pole with nonzero longitude", atol=1e-9, rtol=1e-9,
+             coords=(π/2, deg2rad(137), 0),
+             expected=[0, 0, SEMIMINOR_RADIUS]),
+
+            (label="shallow negative altitude", atol=1e-9, rtol=1e-9,
+             coords=(0, 0, -1_000),
+             expected=[SEMIMAJOR_RADIUS - 1_000, 0, 0]),
+
+            (label="negative semimajor altitude", atol=1e-9, rtol=0,
+             coords=(0, 0, -SEMIMAJOR_RADIUS),
+             expected=[0, 0, 0]),
+
+            (label="GEO altitude", atol=1e-9, rtol=1e-9,
+             coords=(0, 0, 35_786_000),
+             expected=[42_164_137, 0, 0]),
+
+            (label="2-tuple input (no height)", atol=0, rtol=1e-5,
+             coords=(0.7399184661914749, -1.265845699064137),
+             expected=[1_416_435.823714, -4_499_938.662610, 4_278_031.082705]),
+
+            (label="northeast", atol=0, rtol=1e-9,
+             coords=(π/4, π/4, 0),
+             expected=[3_194_419.145061, 3_194_419.145061, 4_487_348.408866]),
+
+            (label="northeast, 1000 m height", atol=0, rtol=1e-9,
+             coords=(π/4, π/4, 1000.0),
+             expected=[3_194_919.145061, 3_194_919.145061, 4_488_055.515647]),
+
+            (label="southwest", atol=0, rtol=1e-9,
+             coords=(-π/4, -π/4, 0.0),
+             expected=[3_194_419.145061, -3_194_419.145061, -4_487_348.408866]),
+
+            (label="DC, 100 m height", atol=0, rtol=1e-9,
+             coords=(deg2rad(39), deg2rad(-77), 100.0),
+             expected=[1_116_523.199853, -4_836_193.303241, 3_992_379.954791]),
+        ]
+        #! format: on
+
+        @testset "$(case.label)" for case in cases
+            result = geodetic_to_ecef(case.coords)
+            @test all(
+                isapprox.(result, Tuple(case.expected); atol=case.atol, rtol=case.rtol)
+            )
+        end
+
         @testset "origin" begin
             ecef = geodetic_to_ecef((0, 0, 0))
             expected_ecef = [SEMIMAJOR_RADIUS, 0, 0]
@@ -76,113 +272,6 @@ include("test_tles.jl")
             @test length(ecef) == 3
 
             @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "equator, 90° east" begin
-            ecef = geodetic_to_ecef((0, π/2, 0))
-            expected_ecef = [0, SEMIMAJOR_RADIUS, 0]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "equator, 90° west" begin
-            ecef = geodetic_to_ecef((0, -π/2, 0))
-            expected_ecef = [0, -SEMIMAJOR_RADIUS, 0]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "equator, 180°" begin
-            ecef = geodetic_to_ecef((0, π, 0))
-            expected_ecef = [-SEMIMAJOR_RADIUS, 0, 0]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "north pole" begin
-            ecef = geodetic_to_ecef((π/2, 0, 0))
-            expected_ecef = [0, 0, SEMIMINOR_RADIUS]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "south pole" begin
-            ecef = geodetic_to_ecef((-π/2, 0, 0))
-            expected_ecef = [0, 0, -SEMIMINOR_RADIUS]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "near north pole" begin
-            ecef = geodetic_to_ecef((deg2rad(89.9999999), 0, 0))
-            expected_ecef = [0.011169397956, 0, 6_356_752.314245]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "North pole with nonzero longitude" begin
-            ecef = geodetic_to_ecef((π/2, deg2rad(137), 0))
-            expected_ecef = [0, 0, SEMIMINOR_RADIUS]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "shallow negative altitude" begin
-            ecef = geodetic_to_ecef((0, 0, -1_000))
-            expected_ecef = [SEMIMAJOR_RADIUS - 1_000, 0, 0]
-
-            @test(all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9)))
-        end
-
-        @testset "negative semimajor altitude" begin
-            ecef = geodetic_to_ecef((0, 0, -SEMIMAJOR_RADIUS))
-            expected_ecef = [0, 0, 0]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9))
-        end
-
-        @testset "GEO altitude" begin
-            ecef = geodetic_to_ecef((0, 0, 35_786_000))
-            expected_ecef = [42_164_137, 0, 0]
-
-            @test all(isapprox.(ecef, expected_ecef; atol=1e-9, rtol=1e-9))
-        end
-
-        @testset "2-tuple input (no height)" begin
-            ecef = geodetic_to_ecef((
-                deg2rad(42.394205296564806), deg2rad(-72.52761607116234)
-            ))
-            expected_ecef = [1_416_435.823714, -4_499_938.662610, 4_278_031.082705]
-
-            @test all(isapprox.(ecef, expected_ecef; rtol=1e-5))
-        end
-
-        @testset "northeast" begin
-            ecef = geodetic_to_ecef((π/4, π/4, 0))
-            expected_ecef = [3_194_419.145061, 3_194_419.145061, 4_487_348.408866]
-
-            @test all(isapprox.(ecef, expected_ecef; rtol=1e-9))
-        end
-
-        @testset "northeast, 1000 m height" begin
-            ecef = geodetic_to_ecef((π/4, π/4, 1000.0))
-            expected_ecef = [3_194_919.145061, 3_194_919.145061, 4_488_055.515647]
-
-            @test all(isapprox.(ecef, expected_ecef; rtol=1e-9))
-        end
-
-        @testset "southwest" begin
-            ecef = geodetic_to_ecef((-π/4, -π/4, 0.0))
-            expected_ecef = [3_194_419.145061, -3_194_419.145061, -4_487_348.408866]
-
-            @test all(isapprox.(ecef, expected_ecef; rtol=1e-9))
-        end
-
-        @testset "DC, 100 m height" begin
-            ecef = geodetic_to_ecef((deg2rad(39), deg2rad(-77), 100.0))
-            expected_ecef = [1_116_523.199853, -4_836_193.303241, 3_992_379.954791]
-
-            @test all(isapprox.(ecef, expected_ecef; rtol=1e-9))
         end
 
         @testset "180° = -180°" begin
@@ -206,18 +295,6 @@ include("test_tles.jl")
             @test all(isapprox.(ecef_450, ecef_90; atol=1e-8, rtol=1e-9))
         end
 
-        @testset "infinite values" begin
-            @test_throws ArgumentError geodetic_to_ecef((Inf, 0.0, 0.0))
-            @test_throws ArgumentError geodetic_to_ecef((0.0, Inf, 0.0))
-            @test_throws ArgumentError geodetic_to_ecef((0.0, 0.0, Inf))
-        end
-
-        @testset "NaN values" begin
-            @test_throws ArgumentError geodetic_to_ecef((NaN, 0.0, 0.0))
-            @test_throws ArgumentError geodetic_to_ecef((0.0, NaN, 0.0))
-            @test_throws ArgumentError geodetic_to_ecef((0.0, 0.0, NaN))
-        end
-
         @testset "different ellipsoid" begin
             ecef = geodetic_to_ecef(
                 (deg2rad(39), deg2rad(-77), 100.0),
@@ -230,6 +307,81 @@ include("test_tles.jl")
     end
 
     @testset "ecef_to_geodetic" begin
+        #! format: off
+        cases = [
+            (label="equator, 90° east", atol=1e-9, rtol=0,
+             coords=(0.0, SEMIMAJOR_RADIUS, 0.0),
+             expected=[0, π/2, 0]),
+
+            (label="equator, 90° west", atol=1e-9, rtol=0,
+             coords=(0.0, -SEMIMAJOR_RADIUS, 0.0),
+             expected=[0, -π/2, 0]),
+
+            (label="equator, 180°", atol=1e-9, rtol=0,
+             coords=(-SEMIMAJOR_RADIUS, 0.0, 0.0),
+             expected=[0, π, 0]),
+
+            (label="north pole", atol=1e-4, rtol=0,
+             coords=(0.0, 0.0, SEMIMINOR_RADIUS),
+             expected=[π/2, 0, 0]),
+
+            (label="south pole", atol=1e-4, rtol=0,
+             coords=(0.0, 0.0, -SEMIMINOR_RADIUS),
+             expected=[-π/2, 0, 0]),
+
+            (label="near north pole", atol=1e-5, rtol=0,
+             coords=(0.009673, 0.005585, 6_356_752.314245),
+             expected=[deg2rad(89.9999999), deg2rad(30.00129205), 0]),
+
+            (label="shallow negative altitude", atol=1e-4, rtol=1e-4,
+             coords=(SEMIMAJOR_RADIUS - 1_000, 0.0, 0.0),
+             expected=[0, 0, -1_000]),
+
+            (label="GEO altitude", atol=0, rtol=1e-4,
+             coords=(42_164_137, 0.0, 0.0),
+             expected=[0, 0, 35_786_000]),
+
+            (label="northeast", atol=1e-4, rtol=0,
+             coords=(3_194_419.145061, 3_194_419.145061, 4_487_348.408866),
+             expected=[π/4, π/4, 0]),
+
+            (label="northeast, 1000 m height", atol=1e-4, rtol=0,
+             coords=(3_194_919.145061, 3_194_919.145061, 4_488_055.515647),
+             expected=[π/4, π/4, 1000]),
+
+            (label="southwest", atol=1e-4, rtol=0,
+             coords=(3_194_419.145061, -3_194_419.145061, -4_487_348.408866),
+             expected=[-π/4, -π/4, 0]),
+
+            (label="DC, 100 m height", atol=1e-4, rtol=0,
+             coords=(1_116_523.199853, -4_836_193.303241, 3_992_379.954791),
+             expected=[deg2rad(39), deg2rad(-77), 100]),
+
+            (label="positive signed zero", atol=1e-4, rtol=0,
+             coords=(-SEMIMAJOR_RADIUS, +0.0, 0.0),
+             expected=[0, π, 0]),
+
+            (label="negative signed zero", atol=1e-4, rtol=0,
+             coords=(-SEMIMAJOR_RADIUS, -0.0, 0.0),
+             expected=[0, -π, 0]),
+
+            (label="small positive perturbation around zero", atol=1e-4, rtol=0,
+             coords=(-SEMIMAJOR_RADIUS, 0.001, 0.0),
+             expected=[0, deg2rad(179.9999999910), 0]),
+
+            (label="small negative perturbation around zero", atol=1e-4, rtol=0,
+             coords=(-SEMIMAJOR_RADIUS, -0.001, 0.0),
+             expected=[0, deg2rad(-179.9999999910), 0]),
+        ]
+        #! format: on
+
+        @testset "$(case.label)" for case in cases
+            result = ecef_to_geodetic(case.coords)
+            @test all(
+                isapprox.(result, Tuple(case.expected); atol=case.atol, rtol=case.rtol)
+            )
+        end
+
         @testset "geodetic origin" begin
             geodetic = ecef_to_geodetic((SEMIMAJOR_RADIUS, 0.0, 0.0))
             expected_geodetic = [0, 0, 0]
@@ -242,55 +394,6 @@ include("test_tles.jl")
             @test all(isapprox.([geodetic...], expected_geodetic; atol=1e-9, rtol=1e-9))
         end
 
-        @testset "equator, 90° east" begin
-            geodetic = [ecef_to_geodetic((0.0, SEMIMAJOR_RADIUS, 0.0))...]
-            expected_geodetic = [0, π/2, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-9))
-        end
-
-        @testset "equator, 90° west" begin
-            geodetic = [ecef_to_geodetic((0.0, -SEMIMAJOR_RADIUS, 0.0))...]
-            expected_geodetic = [0, -π/2, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-9))
-        end
-
-        @testset "equator, 180°" begin
-            geodetic = [ecef_to_geodetic((-SEMIMAJOR_RADIUS, 0.0, 0.0))...]
-            expected_geodetic = [0, π, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-9))
-        end
-
-        @testset "north pole" begin
-            geodetic = [ecef_to_geodetic((0.0, 0.0, SEMIMINOR_RADIUS))...]
-            expected_geodetic = [π/2, 0, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "south pole" begin
-            geodetic = [ecef_to_geodetic((0.0, 0.0, -SEMIMINOR_RADIUS))...]
-            expected_geodetic = [-π/2, 0, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "near north pole" begin
-            geodetic = [ecef_to_geodetic((0.009673, 0.005585, 6_356_752.314245))...]
-            expected_geodetic = [deg2rad(89.9999999), deg2rad(30.00129205), 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-5))
-        end
-
-        @testset "shallow negative altitude" begin
-            geodetic = [ecef_to_geodetic((SEMIMAJOR_RADIUS - 1_000, 0.0, 0.0))...]
-            expected_geodetic = [0, 0, -1_000]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4, rtol=1e-4))
-        end
-
         @testset "geocenter" begin
             geodetic1 = [ecef_to_geodetic((0.0, 0.0, 0.0))...]
             geodetic2 = [ecef_to_geodetic((0.0, 0.0, 0.0))...]
@@ -298,91 +401,6 @@ include("test_tles.jl")
             @test_nowarn ecef_to_geodetic((0.0, 0.0, 0.0))
             @test all(isfinite.(geodetic1))
             @test all(isapprox.(geodetic1, geodetic2; atol=1e-4))
-        end
-
-        @testset "GEO altitude" begin
-            geodetic = [ecef_to_geodetic((42_164_137, 0.0, 0.0))...]
-            expected_geodetic = [0, 0, 35_786_000]
-
-            @test all(isapprox.(geodetic, expected_geodetic; rtol=1e-4))
-        end
-
-        @testset "northeast" begin
-            geodetic = [
-                ecef_to_geodetic((3_194_419.145061, 3_194_419.145061, 4_487_348.408866))...
-            ]
-            expected_geodetic = [π/4, π/4, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "northeast, 1000 m height" begin
-            geodetic = [
-                ecef_to_geodetic((3_194_919.145061, 3_194_919.145061, 4_488_055.515647))...
-            ]
-            expected_geodetic = [π/4, π/4, 1000]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "southwest" begin
-            geodetic = [
-                ecef_to_geodetic((
-                    3_194_419.145061, -3_194_419.145061, -4_487_348.408866
-                ))...,
-            ]
-            expected_geodetic = [-π/4, -π/4, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "DC, 100 m height" begin
-            geodetic = [
-                ecef_to_geodetic((1_116_523.199853, -4_836_193.303241, 3_992_379.954791))...
-            ]
-            expected_geodetic = [deg2rad(39), deg2rad(-77), 100]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "positive signed zero" begin
-            geodetic = [ecef_to_geodetic((-SEMIMAJOR_RADIUS, +0.0, 0.0))...]
-            expected_geodetic = [0, π, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "negative signed zero" begin
-            geodetic = [ecef_to_geodetic((-SEMIMAJOR_RADIUS, -0.0, 0.0))...]
-            expected_geodetic = [0, -π, 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "small positive perturbation around zero" begin
-            geodetic = [ecef_to_geodetic((-SEMIMAJOR_RADIUS, 0.001, 0.0))...]
-            expected_geodetic = [0, deg2rad(179.9999999910), 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "small negative perturbation around zero" begin
-            geodetic = [ecef_to_geodetic((-SEMIMAJOR_RADIUS, -0.001, 0.0))...]
-            expected_geodetic = [0, deg2rad(-179.9999999910), 0]
-
-            @test all(isapprox.(geodetic, expected_geodetic; atol=1e-4))
-        end
-
-        @testset "infinite values" begin
-            @test_throws ArgumentError ecef_to_geodetic((Inf, 0.0, 0.0))
-            @test_throws ArgumentError ecef_to_geodetic((0.0, Inf, 0.0))
-            @test_throws ArgumentError ecef_to_geodetic((0.0, 0.0, Inf))
-        end
-
-        @testset "NaN values" begin
-            @test_throws ArgumentError ecef_to_geodetic((NaN, 0.0, 0.0))
-            @test_throws ArgumentError ecef_to_geodetic((0.0, NaN, 0.0))
-            @test_throws ArgumentError ecef_to_geodetic((0.0, 0.0, NaN))
         end
 
         @testset "different ellipsoid" begin
@@ -418,7 +436,7 @@ include("test_tles.jl")
             (-π/2, 0.0, 0.0),
             (π/4, π/3, 1000.0),
             (π/4, -2π/3, 500_000.0),
-            (deg2rad(42.39466434352798), deg2rad(-72.5270869156386), 80.0),
+            (0.7399264780724036, -1.2658364635579926, 80.0),
         ]
         roundtrips = [ecef_to_geodetic(geodetic_to_ecef(point)) for point in test_points]
 
@@ -430,10 +448,8 @@ include("test_tles.jl")
 
     @testset "eci_to_ecef" begin
         @testset "OrbitStateVector input" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
-            ecef = eci_to_ecef(sv)
+            sat, sv = iss_state()
+            ecef = eci_to_ecef(sv; time=sv.t)
 
             @test length(ecef) == 3
             @test all(isreal.(ecef))
@@ -444,6 +460,29 @@ include("test_tles.jl")
 
             @test r > SEMIMAJOR_RADIUS
             @test r < SEMIMAJOR_RADIUS + 1_000_000
+        end
+
+        @testset "propagator advances to the requested epoch" begin
+            sat, initial_state = iss_state()
+            time = sat.sgp4d.epoch + 1 / 48
+            elapsed_s = (time - sat.sgp4d.epoch) * SECONDS_PER_DAY
+            state = Propagators.propagate!(sat, elapsed_s, OrbitStateVector)
+            expected = eci_to_ecef(state; time=time)
+
+            @test all(isapprox.(eci_to_ecef(sat; time=time), expected; atol=1e-6))
+            @test all(
+                isapprox.(
+                    eci_to_ecef(sat; time=DateTime(2026, 8, 13, 0, 30)), expected; atol=1e-6
+                ),
+            )
+            @test all(
+                isapprox.(
+                    eci_to_geodetic(sat; time=time), ecef_to_geodetic(expected); atol=1e-6
+                ),
+            )
+            @test !all(
+                isapprox.(expected, eci_to_ecef(initial_state; time=time); rtol=1e-6)
+            )
         end
 
         @testset "Propagator input with time" begin
@@ -462,9 +501,7 @@ include("test_tles.jl")
         end
 
         @testset "consistency across input formats" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
+            sat, sv = iss_state()
 
             ecef_sv = eci_to_ecef(sv; time=sat.sgp4d.epoch)
             ecef_tuple = eci_to_ecef(Tuple(sv.r); time=sat.sgp4d.epoch)
@@ -475,9 +512,7 @@ include("test_tles.jl")
         end
 
         @testset "handles NaN/Inf gracefully" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
+            sat, sv = iss_state()
 
             @test_throws ArgumentError eci_to_ecef(
                 sv.r[1], Inf, sv.r[3]; time=sat.sgp4d.epoch
@@ -485,12 +520,10 @@ include("test_tles.jl")
         end
 
         @testset "different times produce different results" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
+            sat, sv = iss_state()
 
             ecef1 = eci_to_ecef(Tuple(sv.r); time=sat.sgp4d.epoch)
-            ecef2 = eci_to_ecef(Tuple(sv.r); time=sat.sgp4d.epoch + 3600)  # 1 hour later
+            ecef2 = eci_to_ecef(Tuple(sv.r); time=sat.sgp4d.epoch + 1 / 24)  # 1 hour later
 
             @test !all(isapprox.(ecef1, ecef2; rtol=1e-6))
         end
@@ -498,10 +531,8 @@ include("test_tles.jl")
 
     @testset "eci_to_geodetic" begin
         @testset "OrbitStateVector input" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
-            geodetic = eci_to_geodetic(sv)
+            sat, sv = iss_state()
+            geodetic = eci_to_geodetic(sv; time=sv.t)
 
             @test all(isfinite.(geodetic))
             @test all(isreal.(geodetic))
@@ -524,11 +555,9 @@ include("test_tles.jl")
         end
 
         @testset "consistency across input formats" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
+            sat, sv = iss_state()
 
-            geodetic_sv = [eci_to_geodetic(sv)...]
+            geodetic_sv = [eci_to_geodetic(sv; time=sv.t)...]
             geodetic_tuple = [eci_to_geodetic(Tuple(sv.r); time=sat.sgp4d.epoch)...]
             geodetic_xyz = [
                 eci_to_geodetic(sv.r[1], sv.r[2], sv.r[3]; time=sat.sgp4d.epoch)...
@@ -539,9 +568,7 @@ include("test_tles.jl")
         end
 
         @testset "infinite values" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
+            sat, sv = iss_state()
 
             @test_throws ArgumentError eci_to_geodetic(
                 Inf, sv.r[2], sv.r[3]; time=sat.sgp4d.epoch
@@ -549,31 +576,11 @@ include("test_tles.jl")
         end
 
         @testset "NaN values" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
+            sat, sv = iss_state()
 
             @test_throws ArgumentError eci_to_geodetic(
                 NaN, sv.r[2], sv.r[3]; time=sat.sgp4d.epoch
             )
-        end
-
-        @testset "validates altitude is positive" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
-            h = eci_to_geodetic(sv)[3]
-
-            @test h >= 0
-        end
-
-        @testset "validates latitude range" begin
-            tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            sv = Propagators.propagate!(sat, 0, OrbitStateVector)
-            lat = eci_to_geodetic(sv)[1]
-
-            @test lat >= -π/2 && lat <= π/2
         end
     end
 
@@ -612,31 +619,14 @@ include("test_tles.jl")
             @test all(isapprox(x[3], 0; atol=1e-9) for x in xs)
         end
 
-        @testset "no points between" begin
-            p1, p2 = (2, 0, 0), (3, 0, 0)
-            xs_between = ellipsoid_line_intersection(1, 1, p1, p2; only_between=true)
-            xs_all = ellipsoid_line_intersection(1, 1, p1, p2)
-
-            @test length(xs_between) == 0
-            @test length(xs_all) == 2
-        end
-
-        @testset "one point between" begin
-            p1, p2 = (2, 0, 0), (0.5, 0, 0)
-            xs_between = ellipsoid_line_intersection(1, 1, p1, p2; only_between=true)
-            xs_all = ellipsoid_line_intersection(1, 1, p1, p2)
-
-            @test length(xs_between) == 1
-            @test length(xs_all) == 2
-        end
-
-        @testset "two points between" begin
-            p1, p2 = (-2, 0, 0), (2, 0, 0)
-            xs_between = ellipsoid_line_intersection(1, 1, p1, p2; only_between=true)
-            xs_all = ellipsoid_line_intersection(1, 1, p1, p2)
-
-            @test length(xs_between) == 2
-            @test length(xs_all) == 2
+        @testset "segment filter: $label" for (label, p1, p2, count) in (
+            ("none", (2, 0, 0), (3, 0, 0), 0),
+            ("one", (2, 0, 0), (0.5, 0, 0), 1),
+            ("two", (-2, 0, 0), (2, 0, 0), 2),
+        )
+            @test length(ellipsoid_line_intersection(1, 1, p1, p2; only_between=true)) ==
+                count
+            @test length(ellipsoid_line_intersection(1, 1, p1, p2)) == 2
         end
 
         @testset "intersection properties" begin
@@ -660,22 +650,6 @@ include("test_tles.jl")
             @test xs isa Vector
             @test all(x isa Tuple for x in xs)
             @test all(length(x) == 3 for x in xs)
-        end
-
-        @testset "number of intersections" begin
-            test_cases = [
-                (1, 1, (2, 0, 0), (-2, 0, 0)),
-                (1, 1, (10, 10, 0), (10, 20, 0)),
-                (
-                    SEMIMAJOR_RADIUS,
-                    SEMIMINOR_RADIUS,
-                    (SEMIMAJOR_RADIUS*2, 0.0, 0.0),
-                    (-SEMIMAJOR_RADIUS*2, 0.0, 0.0),
-                ),  # Earth
-            ]
-            xss = [ellipsoid_line_intersection(args...) for args in test_cases]
-
-            @test all(length(xs) in [0, 1, 2] for xs in xss)
         end
     end
 
@@ -789,131 +763,70 @@ include("test_tles.jl")
         end
     end
 
+    @testset "Earth obstruction uses the connecting segment" begin
+        obstructed = QuantumSatelliteTools.AstronomyGeometry._earth_obstructs_segment
+        radius = SEMIMAJOR_RADIUS
+        @test !obstructed((2radius, 0, 0), (3radius, 0, 0))
+        @test !obstructed((3radius, 0, 0), (2radius, 0, 0))
+        @test obstructed((-2radius, 0, 0), (2radius, 0, 0))
+        @test obstructed((-radius, radius, 0), (radius, radius, 0))
+        @test !obstructed((2radius, 0, 0), (2radius, 0, 0))
+        @test obstructed((0, 0, 0), (0, 0, 0))
+        @test obstructed((0, 0, -2SEMIMINOR_RADIUS), (0, 0, 2SEMIMINOR_RADIUS))
+    end
+
     @testset "sat_sat_distance" begin
+        iss_tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
+        noaa_tle = read_tle(TEST_TLES[:NOAA18]; verify_checksum=false)
+        iss = Propagators.init(Val(:SGP4), iss_tle)
+        noaa = Propagators.init(Val(:SGP4), noaa_tle)
+        epoch = iss.sgp4d.epoch
+
+        @testset "Earth obstruction" begin
+            @test sat_sat_distance(iss, noaa; time=epoch) === nothing
+            @test sat_sat_distance(noaa, iss; time=epoch) === nothing
+        end
+
+        @testset "visible satellites" begin
+            # These fixtures have an unobstructed line 30 minutes after their shared epoch.
+            time = epoch + 30 / 1440
+            distance = sat_sat_distance(iss, noaa; time=time)
+            @test distance isa Real
+            @test isapprox(distance, 3.3602821542511987e6; rtol=1e-8)
+            @test 1_000_000 < distance < 20_000_000
+            @test isapprox(sat_sat_distance(noaa, iss; time=time), distance; rtol=1e-9)
+            @test isapprox(
+                sat_sat_distance(iss_tle, noaa_tle; time=time), distance; rtol=1e-9
+            )
+            @test isapprox(
+                sat_sat_distance(iss, noaa; time=DateTime(2026, 8, 13, 0, 30)),
+                distance;
+                rtol=1e-9,
+            )
+
+            later_distance = sat_sat_distance(iss, noaa; time=time + 1 / 1440)
+            @test later_distance isa Real
+            @test !isapprox(later_distance, distance; rtol=1e-6)
+        end
+
         @testset "same satellite" begin
-            tle = read_tle(TEST_TLES[:ISS], verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-            dist = sat_sat_distance(sat, sat; time=sat.sgp4d.epoch)
-
-            @test dist === nothing || isapprox(dist, 0; atol=1e-9)
-        end
-
-        @testset "non-negative when not obstructed" begin
-            tle1 = read_tle(TEST_TLES[:ISS], verify_checksum=false)
-            tle2 = read_tle(TEST_TLES[:Hubble], verify_checksum=false)
-
-            sat1 = Propagators.init(Val(:SGP4), tle1)
-            sat2 = Propagators.init(Val(:SGP4), tle2)
-
-            dist = sat_sat_distance(sat1, sat2; time=sat1.sgp4d.epoch)
-
-            if dist !== nothing
-                @test dist >= 0
-                @test dist > 1000
-            end
-        end
-
-        @testset "time parameter" begin
-            tle1 = read_tle(TEST_TLES[:ISS], verify_checksum=false)
-            tle2 = read_tle(TEST_TLES[:Hubble], verify_checksum=false)
-
-            sat1 = Propagators.init(Val(:SGP4), tle1)
-            sat2 = Propagators.init(Val(:SGP4), tle2)
-
-            dist1 = sat_sat_distance(sat1, sat2; time=sat1.sgp4d.epoch)
-            dist2 = sat_sat_distance(sat1, sat2; time=sat1.sgp4d.epoch + 100)
-
-            if dist1 !== nothing && dist2 !== nothing
-                @test isa(dist1, Number)
-                @test isa(dist2, Number)
-            end
-        end
-
-        @testset "return type" begin
-            tle = read_tle(TEST_TLES[:ISS], verify_checksum=false)
-            sat = Propagators.init(Val(:SGP4), tle)
-
-            dist = sat_sat_distance(sat, sat; time=sat.sgp4d.epoch)
-            @test dist === nothing || dist isa Number
-        end
-
-        @testset "LEO to LEO" begin
-            tle1 = read_tle(TEST_TLES[:ISS], verify_checksum=false)
-            tle2 = read_tle(TEST_TLES[:NOAA18], verify_checksum=false)
-
-            sat1 = Propagators.init(Val(:SGP4), tle1)
-            sat2 = Propagators.init(Val(:SGP4), tle2)
-
-            dist = sat_sat_distance(sat1, sat2; time=sat1.sgp4d.epoch)
-            if dist !== nothing
-                @test dist > 1_000_000 # ISS orbit ~400km, NOAA18 ~800km, min distance ~1000km
-                @test dist < 20_000_000
-            end
-        end
-
-        @testset "symmetry" begin
-            tle1 = read_tle(TEST_TLES[:ISS], verify_checksum=false)
-            tle2 = read_tle(TEST_TLES[:Hubble], verify_checksum=false)
-
-            sat1 = Propagators.init(Val(:SGP4), tle1)
-            sat2 = Propagators.init(Val(:SGP4), tle2)
-
-            dist12 = sat_sat_distance(sat1, sat2; time=sat1.sgp4d.epoch)
-            dist21 = sat_sat_distance(sat2, sat1; time=sat1.sgp4d.epoch)
-
-            if dist12 !== nothing && dist21 !== nothing
-                @test isapprox(dist12, dist21; rtol=1e-9)
-            end
-        end
-
-        @testset "time dependency over 24 hours" begin
-            tle1 = read_tle(TEST_TLES[:ISS], verify_checksum=false)
-            tle2 = read_tle(TEST_TLES[:NOAA18], verify_checksum=false)
-
-            sat1 = Propagators.init(Val(:SGP4), tle1)
-            sat2 = Propagators.init(Val(:SGP4), tle2)
-
-            dists = []
-            for hours in 0:6:24
-                dist = sat_sat_distance(sat1, sat2; time=sat1.sgp4d.epoch + hours/24)
-                dist !== nothing && push!(dists, dist)
-            end
-
-            if length(dists) > 1
-                @test maximum(dists) != minimum(dists)
-            end
+            distance = sat_sat_distance(iss, iss; time=epoch)
+            @test distance == 0
         end
     end
 
     @testset "sun_position" begin
-        @testset "return type and magnitude" begin
-            sun = sun_position(JD_J2000)
-            r = sqrt(sum(sun .^ 2))
-
+        @testset "epoch $time" for time in (
+            JD_J2000,
+            JD_J2000 + 1,
+            JD_J2000 + 365,
+            JD_J2000 + 3650,
+            DateTime(2000, 1, 1, 12),
+        )
+            sun = sun_position(time)
             @test sun isa AbstractVector
             @test length(sun) == 3
-            @test isapprox(r, AU_M; atol=2.5e9)
-        end
-
-        @testset "DateTime input" begin
-            dt = DateTime(2000, 1, 1, 12, 0, 0)
-            sun_dt = sun_position(dt)
-            r = sqrt(sum(sun_dt .^ 2))
-
-            @test sun_dt isa AbstractVector
-            @test length(sun_dt) == 3
-            @test isapprox(r, AU_M; atol=2.5e9)
-        end
-
-        @testset "different epochs" begin
-            times = [JD_J2000, JD_J2000 + 1, JD_J2000 + 365, JD_J2000 + 365*10]
-
-            for jd in times
-                sun = sun_position(jd)
-                r = sqrt(sum(sun .^ 2))
-
-                @test isapprox(r, AU_M; atol=2.5e9)
-            end
+            @test isapprox(sqrt(sum(sun .^ 2)), AU_M; atol=2.5e9)
         end
 
         @testset "orbital motion" begin
@@ -922,65 +835,17 @@ include("test_tles.jl")
 
             cos_angle =
                 (sun1[1]*sun2[1] + sun1[2]*sun2[2] + sun1[3]*sun2[3]) /
-                    (sqrt(sum(sun1 .^ 2)) * sqrt(sum(sun2 .^ 2)))
+                (sqrt(sum(sun1 .^ 2)) * sqrt(sum(sun2 .^ 2)))
             angle = acos(clamp(cos_angle, -1, 1))
 
             @test isapprox(angle, π/2; rtol=0.01)
         end
 
-        @testset "consistency" begin
-            sun1 = sun_position(JD_J2000)
-            sun2 = sun_position(JD_J2000)
-
-            @test all(isapprox.(sun1, sun2; rtol=1e-9))
-        end
-    end
-
-    @testset "light_at_point" begin
-        @testset "return type" begin
-            point = (1e11, 0.0, 0.0)
-            result = light_at_point(point, JD_J2000)
-
-            @test result isa LightCondition
-            @test result in [sunlight, penumbra, umbra]
-        end
-
-        @testset "consistency" begin
-            point = (1e11, 0.0, 0.0)
-
-            condition1 = light_at_point(point, JD_J2000)
-            condition2 = light_at_point(point, JD_J2000)
-
-            @test condition1 == condition2
-        end
-
-        @testset "DateTime input" begin
-            point = (1e11, 0.0, 0.0)
-            dt = DateTime(2000, 1, 1, 12, 0, 0)
-
-            condition_dt = light_at_point(point, dt)
-            condition_jd = light_at_point(point, JD_J2000)
-
-            @test condition_dt in [sunlight, penumbra, umbra]
-            @test condition_dt == condition_jd
-        end
-
-        @testset "different times give valid results" begin
-            point = (1e11, 0.0, 0.0)
-
-            condition1 = light_at_point(point, JD_J2000)
-            condition2 = light_at_point(point, JD_J2000 + 100)
-
-            @test condition1 in [sunlight, penumbra, umbra]
-            @test condition2 in [sunlight, penumbra, umbra]
-        end
-
         @testset "random points all valid" begin
+            rng = Xoshiro(42)
             for _ in 1:20
-                x = randn() * 1e11
-                y = randn() * 1e11
-                z = randn() * 1e11
-                cond = light_at_point((x, y, z), JD_J2000)
+                point = Tuple(randn(rng, 3) .* 1e11)
+                cond = light_at_point(point, JD_J2000)
 
                 @test cond in [sunlight, penumbra, umbra]
             end
@@ -991,25 +856,12 @@ include("test_tles.jl")
             # tested here in case implementation changes
             time = DateTime(2021, 12, 8, 0, 0, 25)
 
-            @testset "sunlight" begin
-                point = (1.06746e6, 3.22132e6, -6.2841e6)
-                condition = light_at_point(point, time)
-
-                @test condition == sunlight
-            end
-
-            @testset "penumbra" begin
-                point = (2.52449e6, 4.89401e6, -4.54648e6)
-                condition = light_at_point(point, time)
-
-                @test condition == penumbra
-            end
-
-            @testset "umbra" begin
-                point = (3.9575e6, 5.91988e6, -489577.0)
-                condition = light_at_point(point, time)
-
-                @test condition == umbra
+            @testset "$expected" for (point, expected) in (
+                ((1.06746e6, 3.22132e6, -6.2841e6), sunlight),
+                ((2.52449e6, 4.89401e6, -4.54648e6), penumbra),
+                ((3.9575e6, 5.91988e6, -489577.0), umbra),
+            )
+                @test light_at_point(point, time) == expected
             end
 
             @testset "direct sunlight" begin

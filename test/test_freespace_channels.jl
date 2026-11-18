@@ -1,13 +1,16 @@
 using Dates: DateTime
 using Test: @testset, @test
 
-using SatelliteToolboxTle: read_tle
+using SatelliteToolboxTle: TLE, read_tle
 using SatelliteToolboxPropagators: Propagators
+using SatelliteToolboxBase: OrbitStateVector
 
 using QuantumSatelliteTools
-using QuantumSatelliteTools.constants
-using QuantumSatelliteTools.types
+using QuantumSatelliteTools.Constants
+using QuantumSatelliteTools.Types
 using QuantumSatelliteTools.FreespaceChannels
+using QuantumSatelliteTools.AstronomyGeometry
+using QuantumSatelliteTools.Helpers: norm
 
 @testset "FreespaceChannel" begin
     @testset "direct construction with defaults" begin
@@ -51,124 +54,114 @@ using QuantumSatelliteTools.FreespaceChannels
         @test ch.light_condition == penumbra
     end
 
-    @testset "sat-gs construction" begin
-        tle_string = TEST_TLES[:ISS]
+    @testset "satellite distance and channel visibility agree" begin
+        iss_tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
+        noaa_tle = read_tle(TEST_TLES[:NOAA18]; verify_checksum=false)
+        iss = Propagators.init(Val(:SGP4), iss_tle)
+        noaa = Propagators.init(Val(:SGP4), noaa_tle)
+        epoch = iss.sgp4d.epoch
 
-        tle = read_tle(tle_string, verify_checksum=false)
-        sat = Propagators.init(Val(:SGP4), tle)
-        gs = (0.0, 0.0, 0.0)
+        @test sat_sat_distance(iss, noaa; time=epoch) === nothing
+        @test FreespaceChannel(iss, noaa; time=epoch) === nothing
 
-        ch = FreespaceChannel(sat, gs)
-
-        if ch !== nothing
-            @test ch isa FreespaceChannel
-
-            @test 6.7e6 < ch.distance_m < 2.5e7 # ISS distance ∈ [6_700, 25_000] km
-            @test 0 <= ch.elevation_angle_rad <= π/2
-        end
+        time = epoch + 30 / 1440
+        distance = sat_sat_distance(iss, noaa; time=time)
+        channel = FreespaceChannel(
+            iss,
+            noaa;
+            time=DateTime(2026, 8, 13, 0, 30),
+            transmitter_diameter_m=0.5,
+            receiver_diameter_m=0.8,
+            wavelength_nm=850,
+            conditions=rain,
+        )
+        @test channel isa FreespaceChannel
+        @test channel.distance_m ≈ distance
+        @test channel.transmitter_diameter_m == 0.5
+        @test channel.receiver_diameter_m == 0.8
+        @test channel.wavelength_nm == 850
+        @test channel.conditions == rain
+        @test FreespaceChannel(noaa, iss; time=time).distance_m ≈ distance
+        @test FreespaceChannel(iss, iss; time=time).distance_m == 0
     end
 
-    @testset "sat-gs with min_angle" begin
-        tle_string = TEST_TLES[:ISS]
+    @testset "Earth intersections beyond the satellites do not block a channel" begin
+        # Circular equatorial orbits start on the same side of Earth at different radii.
+        inner_tle = TLE(;
+            epoch_year=26,
+            epoch_day=225,
+            inclination=0,
+            raan=0,
+            eccentricity=1e-7,
+            argument_of_perigee=0,
+            mean_anomaly=0,
+            mean_motion=15,
+        )
+        outer_tle = TLE(;
+            epoch_year=26,
+            epoch_day=225,
+            inclination=0,
+            raan=0,
+            eccentricity=1e-7,
+            argument_of_perigee=0,
+            mean_anomaly=0,
+            mean_motion=14,
+        )
+        inner = Propagators.init(Val(:SGP4), inner_tle)
+        outer = Propagators.init(Val(:SGP4), outer_tle)
+        position1 = eci_to_ecef(inner; time=inner.sgp4d.epoch)
+        position2 = eci_to_ecef(outer; time=outer.sgp4d.epoch)
 
-        tle = read_tle(tle_string, verify_checksum=false)
-        sat = Propagators.init(Val(:SGP4), tle)
-        gs = (0.0, 0.0, 0.0)
-
-        # Low minimum elevation angle - likely visible
-        ch_low_θ = FreespaceChannel(sat, gs; time=sat.sgp4d.epoch, min_angle=deg2rad(10))
-        @test ch_low_θ === nothing || ch_low_θ isa FreespaceChannel
-        if ch_low_θ !== nothing
-            @test ch_low_θ.elevation_angle_rad >= deg2rad(10)
-        end
-
-        # High minimum elevation angle - may not be visible
-        ch_high_θ = FreespaceChannel(sat, gs; time=sat.sgp4d.epoch, min_angle=deg2rad(60))
-        @test ch_high_θ === nothing || ch_high_θ isa FreespaceChannel
-        if ch_high_θ !== nothing
-            @test ch_high_θ.elevation_angle_rad >= deg2rad(60)
-        end
+        @test !isempty(
+            ellipsoid_line_intersection(
+                SEMIMAJOR_RADIUS, SEMIMINOR_RADIUS, position1, position2
+            ),
+        )
+        expected_distance = norm(position1 .- position2)
+        @test expected_distance > 0
+        @test sat_sat_distance(inner, outer; time=inner.sgp4d.epoch) ≈ expected_distance
+        @test FreespaceChannel(inner, outer; time=inner.sgp4d.epoch).distance_m ≈
+            expected_distance
     end
 
-    @testset "sat-gs construction with keywords" begin
-        tle_string = TEST_TLES[:ISS]
-
-        tle = read_tle(tle_string, verify_checksum=false)
+    @testset "ground channel uses the propagated position" begin
+        tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
         sat = Propagators.init(Val(:SGP4), tle)
-        gs = (0.0, 0.0, 0.0)
+        time = sat.sgp4d.epoch + 1 / 48
+        elapsed_s = (time - sat.sgp4d.epoch) * SECONDS_PER_DAY
+        state = Propagators.propagate!(sat, elapsed_s, OrbitStateVector)
+        position = eci_to_ecef(state; time=time)
+        latitude, longitude, height = ecef_to_geodetic(position)
+        station = (latitude, longitude, 0.0)
 
-        ch = FreespaceChannel(
+        channel = FreespaceChannel(
             sat,
-            gs;
-            time=DateTime(2026, 8, 13, 12, 0, 0),
-            transmitter_diameter_m=0.5,
-            receiver_diameter_m=0.8,
-            wavelength_nm=850,
-            conditions=rain,
-            min_angle=deg2rad(10),
-        )
-
-        if ch !== nothing
-            @test ch isa FreespaceChannel
-            @test ch.min_altitude_m == 100
-            @test ch.transmitter_diameter_m == 0.5
-            @test ch.receiver_diameter_m == 0.8
-            @test ch.wavelength_nm == 850
-            @test ch.conditions == rain
-        end
-    end
-
-    @testset "sat-sat construction" begin
-        tle1_string = TEST_TLES[:ISS]
-        tle2_string = TEST_TLES[:Hubble]
-
-        tle1 = read_tle(tle1_string, verify_checksum=false)
-        tle2 = read_tle(tle2_string, verify_checksum=false)
-
-        sat1 = Propagators.init(Val(:SGP4), tle1)
-        sat2 = Propagators.init(Val(:SGP4), tle2)
-
-        ch = FreespaceChannel(sat1, sat2; time=sat1.sgp4d.epoch)
-
-        # May be nothing if obstructed or not visible
-        if ch !== nothing
-            @test ch isa FreespaceChannel
-
-            # ISS altitude ~400 km, Hubble altitude ~560 km
-            # Minimum distance: ~160 km (if directly above/below)
-            # Maximum distance: ~20,000 km (antipodal on orbits)
-            @test 1.6e5 < ch.distance_m < 2.5e7  # Distance ∈ [160, 25_000] km
-        end
-    end
-
-    @testset "sat-sat construction with keywords" begin
-        tle1_string = TEST_TLES[:ISS]
-        tle2_string = TEST_TLES[:Hubble]
-
-        tle1 = read_tle(tle1_string, verify_checksum=false)
-        tle2 = read_tle(tle2_string, verify_checksum=false)
-
-        sat1 = Propagators.init(Val(:SGP4), tle1)
-        sat2 = Propagators.init(Val(:SGP4), tle2)
-
-        ch = FreespaceChannel(
-            sat1,
-            sat2;
-            time=DateTime(2026, 8, 13, 12, 0, 0),
+            station;
+            time=DateTime(2026, 8, 13, 0, 30),
             transmitter_diameter_m=0.5,
             receiver_diameter_m=0.8,
             wavelength_nm=850,
             conditions=rain,
         )
+        @test channel isa FreespaceChannel
+        @test isapprox(channel.distance_m, height; atol=1)
+        @test isapprox(channel.elevation_angle_rad, π/2; atol=1e-6)
+        @test channel.light_condition == light_at_point(state.r, time)
+        @test channel.min_altitude_m == 0
+        @test channel.transmitter_diameter_m == 0.5
+        @test channel.receiver_diameter_m == 0.8
+        @test channel.wavelength_nm == 850
+        @test channel.conditions == rain
 
-        if ch !== nothing
-            @test ch isa FreespaceChannel
-            @test ch.min_altitude_m == 100
-            @test ch.transmitter_diameter_m == 0.5
-            @test ch.receiver_diameter_m == 0.8
-            @test ch.wavelength_nm == 850
-            @test ch.conditions == rain
-        end
+        offset_station = (latitude + deg2rad(5), longitude, 0.0)
+        low_cutoff = FreespaceChannel(sat, offset_station; time=time, min_angle=deg2rad(10))
+        @test low_cutoff isa FreespaceChannel
+        @test deg2rad(10) <= low_cutoff.elevation_angle_rad < deg2rad(60)
+        @test FreespaceChannel(sat, offset_station; time=time, min_angle=deg2rad(60)) ===
+            nothing
+        opposite = (-latitude, longitude > 0 ? longitude - π : longitude + π, 0.0)
+        @test FreespaceChannel(sat, opposite; time=time) === nothing
+        @test FreespaceChannel(sat, (0.0, 0.0, 0.0); time=sat.sgp4d.epoch) === nothing
     end
 
     @testset "atmospheric conditions" begin
@@ -183,18 +176,5 @@ using QuantumSatelliteTools.FreespaceChannels
 
         @test all(ch isa FreespaceChannel for ch in channels)
         @test all(ch.conditions == cond for (ch, cond) in zip(channels, conditions))
-    end
-
-    @testset "datetime input" begin
-        tle_string = TEST_TLES[:ISS]
-
-        tle = read_tle(tle_string, verify_checksum=false)
-        sat = Propagators.init(Val(:SGP4), tle)
-        gs = (0.0, 0.0, 0.0)
-        dt = DateTime(2026, 8, 13, 12, 0, 0)
-
-        ch = FreespaceChannel(sat, gs; time=dt)
-
-        @test ch === nothing || ch isa FreespaceChannel
     end
 end

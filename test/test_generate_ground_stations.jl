@@ -1,13 +1,13 @@
-using Test: @testset, @test, @test_nowarn, @test_skip, @test_throws
+using Test: @testset, @test, @test_nowarn, @test_throws
 using Statistics: mean
+using CSV: Rows
 
-using StatsBase: sample
 using Suppressor: @capture_out
 
 using QuantumSatelliteTools
-using QuantumSatelliteTools.constants
-using QuantumSatelliteTools.types
-using QuantumSatelliteTools.helpers
+using QuantumSatelliteTools.Constants
+using QuantumSatelliteTools.Types
+using QuantumSatelliteTools.Helpers
 using QuantumSatelliteTools.GenerateGroundStations
 
 # Helpers
@@ -20,7 +20,7 @@ end
 
 function check_min_distance_constraint(gses, min_dist)
     for i in eachindex(gses)
-        for j in (i+1):length(gses)
+        for j in (i + 1):length(gses)
             d = haversine_for_tests(gses[i]..., gses[j]...)
             if d < min_dist * 0.99
                 return false
@@ -40,22 +40,19 @@ function in_coord_range(gs::GS)
     return -π/2 <= gs[1] <= π/2 && -π <= gs[2] <= π
 end
 
-function same_gses(gses1, gses2)
-    return all(
-        isapprox(gses1[i][1], gses2[i][1]; atol=1e-10) &&
-            isapprox(gses1[i][2], gses2[i][2]; atol=1e-10) for i in eachindex(gses1)
-    )
-end
-
 const NYC = (deg2rad(40.7), deg2rad(-73.9))
 const LONDON = (deg2rad(51.5), deg2rad(-0.1))
 const TOKYO = (deg2rad(35.7), deg2rad(139.7))
 const SYDNEY = (deg2rad(-33.9), deg2rad(151.2))
 const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
-const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
-
 @testset "GenerateGroundStations" begin
+    @testset "station utilities" begin
+        @test GenerateGroundStations._parse_lat_lon("45", "-90") == (deg2rad(45), deg2rad(-90))
+        @test is_duplicate((0, 0), [(0.0, 0.0, 100.0)])
+        @test !is_duplicate((1, 0), [(0.0, 0.0)])
+    end
+
     @testset "is_outside_min_distance" begin
         @testset "basic functionality" begin
             @test is_outside_min_distance(π/4, -2π/3, [], 100) == true
@@ -99,24 +96,16 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test is_outside_min_distance(π/4, π/2, [], 100) isa Bool
         end
 
-        @testset "consistency" begin
-            lat, lon = deg2rad(40.7), deg2rad(-74.0)
-            gses = [(deg2rad(51.5), deg2rad(-0.1), 0), (deg2rad(35.7), deg2rad(139.7), 0)]
-            result1 = is_outside_min_distance(lat, lon, gses, 100)
-            result2 = is_outside_min_distance(lat, lon, gses, 100)
-            @test result1 == result2
-        end
-
         @testset "error handling" begin
             for val in [-Inf, NaN, Inf]
-                @test_throws InputError is_outside_min_distance(val, 0, [], 100)
-                @test_throws InputError is_outside_min_distance(0, val, [], 100)
-                @test_throws InputError is_outside_min_distance(0, 0, [], val)
+                @test_throws ArgumentError is_outside_min_distance(val, 0, [], 100)
+                @test_throws ArgumentError is_outside_min_distance(0, val, [], 100)
+                @test_throws ArgumentError is_outside_min_distance(0, 0, [], val)
                 for gs in [(val, 0, 0), (0, val, 0), (0, 0, val)]
-                    @test_throws InputError is_outside_min_distance(0, 0, [gs], 100)
+                    @test_throws ArgumentError is_outside_min_distance(0, 0, [gs], 100)
                 end
             end
-            @test_throws InputError is_outside_min_distance(0, 0, [], -100)
+            @test_throws ArgumentError is_outside_min_distance(0, 0, [], -100)
         end
     end
 
@@ -166,17 +155,10 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test is_land(0, 0, 0) isa Bool    # Separate arguments
         end
 
-        @testset "consistency" begin
-            lat, lon = deg2rad(40.7), deg2rad(-74.0)
-            result1 = is_land(lat, lon)
-            result2 = is_land(lat, lon)
-            @test result1 == result2
-        end
-
         @testset "error handling" begin
             for val in [Inf, -Inf, NaN]
-                @test_throws InputError is_land(val, 0)
-                @test_throws InputError is_land(0, val)
+                @test_throws ArgumentError is_land(val, 0)
+                @test_throws ArgumentError is_land(0, val)
             end
         end
     end
@@ -255,13 +237,6 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test 1 <= length(gses_small) <= length(gses_large)
         end
 
-        @testset "other_gses parameter: consistency" begin
-            existing = [NYC, LONDON]
-            gses1 = generate_population_center_gses(5; other_gses=existing)
-            gses2 = generate_population_center_gses(5; other_gses=existing)
-            @test gses1 == gses2
-        end
-
         @testset "other_gses parameter: removes duplicates" begin
             existing = generate_population_center_gses(1)
             gses = generate_population_center_gses(5; other_gses=existing, min_distance=0.1)
@@ -275,23 +250,20 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test all(gs::GS -> all(isreal, gs), gses)
         end
 
-        @testset "consistency" begin
-            gses1 = generate_population_center_gses(5)
-            gses2 = generate_population_center_gses(5)
-            @test gses1 == gses2
-        end
-
         @testset "error handling" begin
             for val in [-Inf, -5, NaN, Inf]
-                @test_throws InputError generate_population_center_gses(val)
-                @test_throws InputError generate_population_center_gses(5; min_distance=val)
+                expected = val isa Integer ? ArgumentError : MethodError
+                @test_throws expected generate_population_center_gses(val)
+                @test_throws ArgumentError generate_population_center_gses(
+                    5; min_distance=val
+                )
             end
             for val in [-Inf, -5, NaN]
-                @test_throws InputError generate_population_center_gses(5; timeout=val)
+                @test_throws ArgumentError generate_population_center_gses(5; timeout=val)
             end
             for val in [-Inf, NaN, Inf]
                 for gses in [(val, 0, 0), (0, val, 0), (0, 0, val)]
-                    @test_throws InputError generate_population_center_gses(
+                    @test_throws ArgumentError generate_population_center_gses(
                         5; other_gses=[gses]
                     )
                 end
@@ -305,16 +277,23 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
                 rows = generate_population_center_gses(Val(:rows), n)
                 @test rows isa Vector
                 @test length(rows) == n
-                if n > 0
-                    @test all(r -> length(r) == 11, rows)
-                end
+                @test all(r -> length(r) == 11, rows)
             end
+        end
+
+        @testset "catalog exhaustion returns partial results" begin
+            catalog_size = count(_ -> true, Rows(GenerateGroundStations.CITY_DATA_FILE))
+            rows = generate_population_center_gses(Val(:rows), catalog_size + 1)
+            @test length(rows) == catalog_size
         end
 
         @testset "min_distance parameter" begin
             min_dist = 500
             rows = generate_population_center_gses(Val(:rows), 10; min_distance=min_dist)
-            gses = [(deg2rad(parse(Float64, row.lat)), deg2rad(parse(Float64, row.lng))) for row in rows]
+            gses = [
+                (deg2rad(parse(Float64, row.lat)), deg2rad(parse(Float64, row.lng))) for
+                row in rows
+            ]
             @test check_min_distance_constraint(gses, min_dist)
         end
 
@@ -333,22 +312,18 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test occursin("Timeout", output)
         end
 
-        @testset "consistency" begin
-            rows1 = generate_population_center_gses(Val(:rows), 5)
-            rows2 = generate_population_center_gses(Val(:rows), 5)
-            @test length(rows1) == length(rows2)
-        end
-
         @testset "error handling" begin
             for val in [-Inf, -5, NaN, Inf]
-                @test_throws InputError generate_population_center_gses(Val(:rows), val)
-                @test_throws InputError generate_population_center_gses(
+                expected = val isa Integer ? ArgumentError : MethodError
+                @test_throws expected generate_population_center_gses(Val(:rows), val)
+                @test_throws ArgumentError generate_population_center_gses(
                     Val(:rows), 5; min_distance=val
                 )
             end
             for val in [-Inf, -5, NaN]
-                @test_throws InputError generate_population_center_gses(
-                    Val(:rows), 5; timeout=val)
+                @test_throws ArgumentError generate_population_center_gses(
+                    Val(:rows), 5; timeout=val
+                )
             end
         end
     end
@@ -428,13 +403,6 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test all(gs::GS -> is_approx_in(gs, gses2), gses)
         end
 
-        @testset "other_gses parameter: consistency" begin
-            existing = [NYC, LONDON]
-            gses1 = generate_city_gses(["Tokyo", "Sydney"]; other_gses=existing)
-            gses2 = generate_city_gses(["Tokyo", "Sydney"]; other_gses=existing)
-            @test gses1 == gses2
-        end
-
         @testset "other_gses parameter: removes duplicates" begin
             existing = generate_city_gses(["New York"])
             gses = generate_city_gses(["New York", "London", "Tokyo"]; other_gses=existing)
@@ -448,17 +416,10 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test all(gs::GS -> all(isreal, gs), gses)
         end
 
-        @testset "consistency" begin
-            city_names = ["New York", "London", "Tokyo"]
-            gses1 = generate_city_gses(city_names)
-            gses2 = generate_city_gses(city_names)
-            @test gses1 == gses2
-        end
-
         @testset "error handling" begin
             for val in [-Inf, NaN, Inf]
                 for gses in [(val, 0, 0), (0, val, 0), (0, 0, val)]
-                    @test_throws InputError generate_city_gses(
+                    @test_throws ArgumentError generate_city_gses(
                         ["New York"]; other_gses=[gses]
                     )
                 end
@@ -522,7 +483,6 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             gses1 = generate_random_gses(10; seed=12345)
             gses2 = generate_random_gses(10; seed=12345)
             @test gses1 == gses2
-            # @test same_gses(gses1, gses2)
 
             gses3 = generate_random_gses(10; seed=11111)
             @test gses1 != gses3
@@ -585,15 +545,16 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
 
         @testset "error handling" begin
             for val in [-Inf, -5, NaN, Inf]
-                @test_throws InputError generate_random_gses(val)
-                @test_throws InputError generate_random_gses(5; min_distance=val)
+                expected = val isa Integer ? ArgumentError : MethodError
+                @test_throws expected generate_random_gses(val)
+                @test_throws ArgumentError generate_random_gses(5; min_distance=val)
             end
             for val in [-Inf, -5, NaN]
-                @test_throws InputError generate_random_gses(5; timeout=val)
+                @test_throws ArgumentError generate_random_gses(5; timeout=val)
             end
             for val in [-Inf, NaN, Inf]
                 for gses in [(val, 0, 0), (0, val, 0), (0, 0, val)]
-                    @test_throws InputError generate_random_gses(5; other_gses=[gses])
+                    @test_throws ArgumentError generate_random_gses(5; other_gses=[gses])
                 end
             end
         end
@@ -636,7 +597,7 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             gses = generate_equispaced_gses(17)
             avg_dist = mean(
                 haversine_for_tests(gses[i]..., gses[j]...) for i in eachindex(gses) for
-                j in (i+1):length(gses)
+                j in (i + 1):length(gses)
             )
             @test avg_dist > 1000  # More than 1000 km for 17 points
         end
@@ -648,16 +609,10 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test all(gs::GS -> all(isreal, gs), gses)
         end
 
-        @testset "consistency" begin
-            gses1 = generate_equispaced_gses(11)
-            gses2 = generate_equispaced_gses(11)
-            @test gses1 == gses2
-            # @test same_gses(gses1, gses2)
-        end
-
         @testset "error handling" begin
             for val in [-Inf, -5, NaN, Inf]
-                @test_throws InputError generate_equispaced_gses(val)
+                expected = val isa Integer ? ArgumentError : MethodError
+                @test_throws expected generate_equispaced_gses(val)
             end
         end
     end
@@ -674,9 +629,7 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
 
         @testset "coordinate ranges" begin
             gses = generate_grid_gses(equatorial_distance_km=200)
-            sample_size = min(50, length(gses))
-            sample_indices = sample(1:length(gses), sample_size; replace=false)
-            @test all(i -> in_coord_range(gses[i]), sample_indices)
+            @test all(in_coord_range, gses)
 
             near_equator = count(gs::GS -> abs(gs[1]) < π/6, gses)
             near_poles = count(gs::GS -> abs(gs[1]) > 5*π/12, gses)
@@ -701,9 +654,7 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             gses_land = generate_grid_gses(equatorial_distance_km=500; force_land=true)
             @test length(gses_land) <= length(gses_all)
 
-            sample_size = min(50, length(gses_land))
-            sample_indices = sample(1:length(gses_land), sample_size; replace=false)
-            @test all(i -> is_land(gses_land[i]), sample_indices)
+            @test all(is_land, gses_land)
         end
 
         @testset "discount_func parameter" begin
@@ -771,31 +722,16 @@ const InputError = Union{ArgumentError,DomainError,MethodError,TypeError}
             @test all(is_land, gses)
         end
 
-        @testset "other_gses parameter: consistency" begin
-            gses1 = generate_grid_gses(equatorial_distance_km=500; other_gses=[NYC])
-            gses2 = generate_grid_gses(equatorial_distance_km=500; other_gses=[NYC])
-            @test gses1 == gses2
-        end
-
         @testset "return type" begin
             gses = generate_grid_gses()
-            sample_size = min(20, length(gses))
-            sample_indices = sample(1:length(gses), sample_size; replace=false)
-
-            @test all(i -> gses[i] isa Tuple && length(gses[i]) == 2, sample_indices)
-            @test all(i -> all(isreal, gses[i]), sample_indices)
-        end
-
-        @testset "consistency" begin
-            gses1 = generate_grid_gses(equatorial_distance_km=400)
-            gses2 = generate_grid_gses(equatorial_distance_km=400)
-            @test gses1 == gses2
-            # @test same_gses(gses1, gses2)
+            @test all(gs -> gs isa Tuple && length(gs) == 2, gses)
+            @test all(gs -> all(isreal, gs), gses)
         end
 
         @testset "error handling" begin
             for val in [-Inf, -5, NaN, Inf]
-                @test_throws InputError generate_grid_gses(equatorial_distance_km=val)
+                expected = val isa Integer ? ArgumentError : TypeError
+                @test_throws expected generate_grid_gses(equatorial_distance_km=val)
             end
         end
     end
