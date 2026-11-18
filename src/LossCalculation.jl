@@ -1,20 +1,36 @@
+"""
+    LossCalculation
+
+Geometric, atmospheric, and pointing-loss models for free-space channels, plus
+separate reflector and entanglement-swapping loss factors.
+"""
+module LossCalculation
+
+export atmospheric_loss_dB, geometric_loss_dB, pointing_loss_dB
+export reflector_loss
+export swapping_loss, swapping_loss_dB
+export total_loss, total_loss_dB
+
 using ..FreespaceChannels: FreespaceChannel
-using ..helpers: dB_to_prob, prob_to_dB
+using ..Helpers: dB_to_prob, prob_to_dB
 
 """
-    waist_radius(channel::FreespaceChannel) -> Float64
+    waist_radius(channel::FreespaceChannel)
 
-Calculate beam waist radius [m] for a `channel`.
+Return the diffraction angle `1.22λ / Dₜ` [rad], using the channel wavelength
+converted from [nm] to [m] and the transmitter diameter [m]. This factor is used
+by the geometric spreading and pointing-loss models.
 """
 function waist_radius(channel::FreespaceChannel)
-    # w₀ =  122λ/Dₜ
     return 1.22 * (channel.wavelength_nm * 1e-9) / channel.transmitter_diameter_m
 end
 
 """
-    geometric_loss_dB(channel::FreespaceChannel) -> Float64
+    geometric_loss_dB(channel::FreespaceChannel)
 
-Calculate geometric loss [dB] for a `channel`.
+Compute geometric loss [dB] as `20log10((Dₜ + Lθ) / Dᵣ)`, using link length `L` [m],
+transmitter and receiver diameters [m], and the diffraction angle from
+[`waist_radius`](@ref). The result is not clamped to nonnegative values.
 """
 function geometric_loss_dB(channel::FreespaceChannel)
     return 20*log10(
@@ -24,135 +40,131 @@ function geometric_loss_dB(channel::FreespaceChannel)
 end
 
 """
-    atmosphere_distance(
-        channel::FreespaceChannel;
-        atmosphere_height_m::Float64=18e3
-    ) -> Float64
+    atmosphere_distance(channel::FreespaceChannel; atmosphere_height_m=18e3)
 
-Calculate the distance [m] over which the `channel` passes through the atmosphere, which is
-bounded by `atmosphere_height_m` [m].
+Estimate the channel path length [m] inside an atmospheric layer whose upper
+height is `atmosphere_height_m::Float64` [m], defaulting to `18e3`.
+Use the channel elevation and `min_altitude_m` to limit the vertical path;
+exactly zero elevation returns zero. Input heights and the result are not clamped.
+
+See also [`atmospheric_loss_dB`](@ref).
 """
 function atmosphere_distance(channel::FreespaceChannel; atmosphere_height_m::Float64=18e3)
     if channel.elevation_angle_rad == 0
-        atm_dist = 0
+        atmospheric_distance_m = 0
     else
-        relative_elev = channel.distance_m * sin(channel.elevation_angle_rad)
-        atm_elev = min(
-            relative_elev, atmosphere_height_m - channel.min_altitude_m
+        vertical_distance_m = channel.distance_m * sin(channel.elevation_angle_rad)
+        atmospheric_height_m = min(
+            vertical_distance_m, atmosphere_height_m - channel.min_altitude_m
         )
-        atm_dist = atm_elev / sin(channel.elevation_angle_rad)
+        atmospheric_distance_m = atmospheric_height_m / sin(channel.elevation_angle_rad)
     end
-    return atm_dist
+    return atmospheric_distance_m
 end
 
 """
-    atmospheric_loss_dB(channel::FreespaceChannel) -> Float64
+    atmospheric_loss_dB(channel::FreespaceChannel)
 
-Calculate atmospheric loss [dB] for a `channel`.
+Compute atmospheric loss [dB] by multiplying the path length from
+[`atmosphere_distance`](@ref), converted to [km], by a wavelength-specific
+coefficient [dB/km]. Supported wavelengths [nm] and coefficients are
+`550 => 0.13`, `690 => 0.01`, `850 => 0.41`, and `1550 => 0.01`.
+The stored atmospheric condition does not alter this model.
 
 # Throws
 
-  - `ErrorException`: If the wavelength is not one of the defined values.
+- `ErrorException` if the wavelength is not one of the supported values.
 """
 function atmospheric_loss_dB(channel::FreespaceChannel)
-    atmospheric_distance = atmosphere_distance(channel)
-    # Transmittance loss
+    atmospheric_distance_m = atmosphere_distance(channel)
+
     if channel.wavelength_nm == 550
-        molecular_absorption = 0.13
+        attenuation_db_per_km = 0.13
     elseif channel.wavelength_nm == 690
-        molecular_absorption = 0.01
+        attenuation_db_per_km = 0.01
     elseif channel.wavelength_nm == 850
-        molecular_absorption = 0.41
+        attenuation_db_per_km = 0.41
     elseif channel.wavelength_nm == 1550
-        molecular_absorption = 0.01
+        attenuation_db_per_km = 0.01
     else
-        throw(error("Molecular absorption is not defined for other wavelengths"))
+        error("Molecular absorption is not defined for other wavelengths")
     end
 
-    return molecular_absorption * (atmospheric_distance / 1000)
-
-    # Weather loss - to be finished later
-    # if channel.conditions == fog
-    #     if atmosphere_distance > 50
-    #         p = 1.6
-    #     elseif atmosphere_distance > 6 && atmosphere_distance < 50
-    #         p = 1.3
-    #     elseif atmosphere_distance < 6
-    #         p = 0.585 * atmosphere_distance^(1 / 3)
-    #     else
-    #         throw("Fog loss is not defined for distances 6 km or 50 km")
-    #     end
-    #     weather_loss = (3.91 / atmosphere_distance)(channel.wavelength_nm / 550)^-p
-    #     # TODO finish weather
-    # elseif channel.conditions == rain
-    # elseif channel.conditions == snow
-    # else
-    #     weather_loss = 0
-    # end
-
-    # transmittance_loss + weather_loss
+    return attenuation_db_per_km * (atmospheric_distance_m / 1000)
 end
 
 """
-    pointing_loss_dB(channel::FreespaceChannel; pointing_jitter::Real=2.0) -> Float64
+    pointing_loss_dB(channel::FreespaceChannel; pointing_jitter=2.0)
 
-Calculate pointing loss [dB] for a `channel`, with a `pointing_jitter` [μrad].
+Compute pointing loss [dB] from the factor `exp(-8σ² / θ²)`, converting
+`pointing_jitter::Real` from [μrad] to [rad] for `σ`. The default jitter is `2.0`;
+`θ` is the diffraction angle from [`waist_radius`](@ref).
 """
 function pointing_loss_dB(channel::FreespaceChannel; pointing_jitter::Real=2.0)
-    # Pointing transmittance factor (0-1)
-    η_pnt = exp(-8 * (pointing_jitter * 1e-6)^2 / waist_radius(channel)^2)
-    # Convert transmittance to loss in dB so it can be added to other dB losses.
-    return -10 * log10(η_pnt)
+    pointing_transmittance = exp(-8 * (pointing_jitter * 1e-6)^2 / waist_radius(channel)^2)
+
+    return -10 * log10(pointing_transmittance)
 end
 
 """
-    reflector_loss() -> Float64
+    reflector_loss()
 
-Calculate reflector loss [prob] for a satellite.
+Return the fixed reflector loss fraction `0.05`. This contribution is not included
+in [`total_loss`](@ref).
 """
 function reflector_loss()
-    # 5% loss from reflector paper
     return 0.05
 end
 
 """
-    swapping_loss(; memory_read_write_loss::Real=0.8) -> Float64
+    swapping_loss(; memory_read_write_loss=0.8)
 
-Calculate entanglement swapping loss [prob] with a `memory_read_write_loss` [prob].
+Return the model's dimensionless entanglement-swapping loss fraction,
+`0.5 * memory_read_write_loss`. The multiplier defaults to `0.8` and is not
+range-checked. This contribution is not included in [`total_loss`](@ref).
+
+See also [`swapping_loss_dB`](@ref).
 """
 function swapping_loss(; memory_read_write_loss::Real=0.8)
-    # 0.5 is Bell state measurement
+    # Bell-state measurement factor
     return 0.5 * memory_read_write_loss
 end
 
 """
-    swapping_loss_dB(;memory_read_write_loss::Real=0.8) -> Float64
+    swapping_loss_dB(; memory_read_write_loss=0.8)
 
-Calculate entanglement swapping loss [dB] with a `memory_read_write_loss` [prob].
+Convert [`swapping_loss`](@ref), with the same keyword and default, to loss [dB]
+using `Helpers.prob_to_dB`.
 """
 function swapping_loss_dB(; memory_read_write_loss::Real=0.8)
     return prob_to_dB(swapping_loss(; memory_read_write_loss=memory_read_write_loss))
 end
 
 """
-    total_loss_dB(channel::FreespaceChannel) -> Float64
+    total_loss_dB(channel::FreespaceChannel)
 
-Calculate total loss [dB] in a freespace `channel`.
+Return the sum of geometric, atmospheric, and pointing losses [dB], using each
+model's default keywords. Reflector and entanglement-swapping losses are excluded.
+
+See also [`total_loss`](@ref), [`geometric_loss_dB`](@ref),
+[`atmospheric_loss_dB`](@ref), [`pointing_loss_dB`](@ref).
 """
 function total_loss_dB(channel::FreespaceChannel)
-    # L_tot = L_geo + L_atm + L_pnt
-    g = geometric_loss_dB(channel)
-    a = atmospheric_loss_dB(channel)
-    p = pointing_loss_dB(channel)
+    geometric_loss = geometric_loss_dB(channel)
+    atmospheric_loss = atmospheric_loss_dB(channel)
+    pointing_loss = pointing_loss_dB(channel)
 
-    return g + a + p
+    return geometric_loss + atmospheric_loss + pointing_loss
 end
 
 """
-    total_loss(channel::FreespaceChannel) -> Float64
+    total_loss(channel::FreespaceChannel)
 
-Calculate total loss [prob] in a freespace `channel`.
+Convert [`total_loss_dB`](@ref) to the dimensionless loss fraction
+`1 - 10^(-loss_dB / 10)`. The result is not clamped to `[0, 1]`.
 """
 function total_loss(channel::FreespaceChannel)
     return dB_to_prob(total_loss_dB(channel))
+end
+
 end

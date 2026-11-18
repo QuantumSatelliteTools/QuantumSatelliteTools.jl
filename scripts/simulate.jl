@@ -5,11 +5,11 @@ using DataStructures: PriorityQueue
 using Graphs: neighbors, vertices
 using SimpleWeightedGraphs: SimpleWeightedGraph, get_weight
 
-using QuantumSatelliteTools.types: Node, Link, satellite, ground_station, NodeLabel, GS
-using QuantumSatelliteTools.helpers:
-    dB_to_prob, prob_to_dB, _parse_lat_lon, is_ground_station
+using QuantumSatelliteTools.Types:
+    Node, Link, satellite, ground_station, NodeLabel, GS, is_ground_station
+using QuantumSatelliteTools.Helpers: dB_to_prob, prob_to_dB
 using QuantumSatelliteTools.GenerateGroundStations:
-    generate_population_center_gses, generate_grid_gses
+    generate_population_center_gses, generate_grid_gses, _parse_lat_lon
 using QuantumSatelliteTools.LossCalculation: swapping_loss_dB, total_loss_dB
 using QuantumSatelliteTools.Simulator: build_optimized_constellation, simulate
 using QuantumSatelliteTools.VisualizeMap: plot_gs_selections

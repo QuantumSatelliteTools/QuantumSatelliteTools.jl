@@ -1,31 +1,42 @@
-using SatelliteToolboxPropagators: Propagators, OrbitPropagatorSgp4
+"""
+    Simulator
+
+Time-stepped candidate-link construction and user-defined network evaluation.
+"""
+module Simulator
+
+export build_optimized_constellation
+export simulate
+
+using SatelliteToolboxPropagators: Propagators
 using SatelliteToolboxBase: JD_J2000
 
-using ..constants: SECONDS_PER_DAY
-using ..types: GS, Propagator, Node, Link
-using ..helpers: is_satellite, is_ground_station, _seconds_to_JD
-using ..helpers: validate_non_negative_finite
-using ..FreespaceChannels: AbstractChannel, FreespaceChannel
+using ..Types: Propagator, Node, Link, is_satellite, is_ground_station
+using ..Helpers: _seconds_to_JD
+using ..Helpers: validate_non_negative_finite
+using ..FreespaceChannels: FreespaceChannel
 using ..GenerateSatellites: generate_regular_array_TLEs
 using ..LossCalculation: total_loss
 
 """
-    build_optimized_constellation(; orbits::Integer=10) -> Vector{Propagator}
+    build_optimized_constellation(; orbits=10)
 
-Build synthetic constellation and initialize SGP4 propagators based on
-optimized inclination angles and satellite allocations discovered in
-https://arxiv.org/abs/2603.02480.
+Build SGP4 propagators for five fixed inclination families at 1000 km altitude.
+Inclinations [deg] are `153.21`, `24.72`, `143.04`, `69.94`, and `149.05`, with
+`45`, `37`, `15`, `1`, and `2` satellites per plane, respectively.
 
-The five base orbits have inclination angles of 153.21, 24.72, 143.04, 69.94,
-and 149.05 degrees with 45, 37, 15, 1, and 2 satellites respectively.
+# Keywords
 
-# Keyword Arguments
-
-  - `orbits::Integer=10`: Number of orbits per inclination angle.
+- `orbits::Integer`: Number of planes per family. Defaults to `10`.
 
 # Returns
 
-  - `Vector{Propagator}`: SGP4 propagators initialized with generated TLEs.
+A `Vector{Propagator}` with `100 * orbits` elements for positive `orbits`, using
+synthetic TLEs at epoch 2025-01-01. Nonpositive counts produce an empty vector.
+
+# References
+
+- [Constellation design](https://arxiv.org/abs/2603.02480).
 """
 function build_optimized_constellation(; orbits::Integer=10)
     satellite_parameters = zip(
@@ -44,36 +55,27 @@ function build_optimized_constellation(; orbits::Integer=10)
 
         append!(propagators, [Propagators.init(Val(:SGP4), tle) for tle in tles])
     end
+
     return propagators
 end
 
 """
-    create_link(node1, node2, pairwise_fns; kwargs...) -> Union{Link, Nothing}
+    create_link(node1::Node, node2::Node, pairwise_fns::Vector{<:Function}; kwargs...)
 
-Create link between two nodes if pairwise conditions are met.
+Evaluate pair predicates until an accepted pair yields a visible channel, then
+return a new `Link`. Return `nothing` if no predicate succeeds or all accepted
+channel constructions return `nothing`.
 
-# Arguments
-
-  - `node1::Node`: First node.
-  - `node2::Node`: Second node.
-  - `pairwise_fns::Vector{<:Function}`: Functions that take two nodes and return true if
-    conditions are met, or false otherwise.
-
-# Keyword Arguments
-
-  - `kwargs...`: Additional keyword arguments to pass to Link.
-
-# Returns
-
-  - `Union{Link, Nothing}`: New link if conditions are met, or `nothing` otherwise.
+Each predicate receives `(node1, node2)` and returns a Boolean. Keywords are
+forwarded to `FreespaceChannel`, which may mutate satellite propagators.
+Endpoint objects are passed in their supplied order and must match a supported
+channel constructor; predicates do not reorder them.
 """
 function create_link(node1::Node, node2::Node, pairwise_fns::Vector{<:Function}; kwargs...)
     for pairwise_fn in pairwise_fns
         if pairwise_fn(node1, node2)
-            channel = FreespaceChannel(
-                node1.obj, node2.obj; kwargs...
-            )
-            if (!isnothing(channel))
+            channel = FreespaceChannel(node1.obj, node2.obj; kwargs...)
+            if !isnothing(channel)
                 return Link(node1, node2, channel)
             end
         end
@@ -82,9 +84,12 @@ function create_link(node1::Node, node2::Node, pairwise_fns::Vector{<:Function};
 end
 
 """
-    downlink_pairwise_fn(node1::Node, node2::Node) -> Bool
+    downlink_pairwise_fn(node1::Node, node2::Node)
 
-Check if `node1` and `node2` are a satellite and a ground station.
+Return whether the node labels identify one satellite and one ground station,
+in either order. The node objects are not inspected or reordered.
+
+See also [`intersat_pairwise_fn`](@ref).
 """
 function downlink_pairwise_fn(node1::Node, node2::Node)
     return (is_satellite(node1) && is_ground_station(node2)) ||
@@ -92,18 +97,22 @@ function downlink_pairwise_fn(node1::Node, node2::Node)
 end
 
 """
-    intersat_pairwise_fn(node1::Node, node2::Node) -> Bool
+    intersat_pairwise_fn(node1::Node, node2::Node)
 
-Check if `node1` and `node2` are both satellites.
+Return whether both node labels identify satellites.
+
+See also [`downlink_pairwise_fn`](@ref).
 """
 function intersat_pairwise_fn(node1::Node, node2::Node)
     return is_satellite(node1) && is_satellite(node2)
 end
 
 """
-    default_evaluation_fn(links::Vector{Link}) -> Float64
+    default_evaluation_fn(links::Vector{Link})
 
-Compute total transmissivity across all `links`.
+Sum the individual link transmissivities `1 - total_loss(link.channel)`.
+Return `0.0` for an empty vector. This metric does not perform network routing
+or combine links into end-to-end paths.
 """
 function default_evaluation_fn(links::Vector{Link})
     if isempty(links)
@@ -113,33 +122,29 @@ function default_evaluation_fn(links::Vector{Link})
 end
 
 """
-    simulate_step(
-        pairwise_fns::Vector{<:Function}, evaluation_fn::Function,
-        nodes::Vector{Node}, time::Real;
-        transmitter_diameter_m::Real=0.6, receiver_diameter_m::Real=0.6,
-        wavelength_nm::Real=1550.0,
-    ) -> Any
+    simulate_step(pairwise_fns::Vector{<:Function}, evaluation_fn::Function,
+                  nodes::Vector{Node}, time::Real;
+                  transmitter_diameter_m=0.6, receiver_diameter_m=0.6,
+                  wavelength_nm=1550.0)
 
-Perform a single time step of the simulation, applying the evaluation function.
+Evaluate every unordered node pair at absolute Julian date `time` [days].
+Build visible links with [`create_link`](@ref), then return `evaluation_fn(links)`.
 
 # Arguments
 
-  - `pairwise_fns::Vector{<:Function}`: Functions with signature `(::Node, ::Node) -> Bool`
-    to identify valid pairs of nodes for link creation.
-  - `evaluation_fn`: Function with signature `(::Vector{Link}) -> Any` to evaluate current
-    state of network links.
-  - `nodes::Vector{Node}`: Nodes in network (satellites and ground stations).
-  - `time::Real`: Current time step [s].
+- `pairwise_fns`: Predicates `(node1, node2) -> Bool` selecting candidate pairs.
+- `evaluation_fn`: Function receiving a `Vector{Link}`; its return value is unrestricted.
+- `nodes`: Network nodes, paired in vector order with the earlier index first.
 
-# Keyword Arguments
+# Keywords
 
-  - `transmitter_diameter_m::Real=0.6`: Transmitting telescope diameter [m].
-  - `receiver_diameter_m::Real=0.6`: Receiving telescope diameter [m].
-  - `wavelength_nm::Real=1550.0`: Wavelength [nm].
+- `transmitter_diameter_m::Real`, `receiver_diameter_m::Real`: Telescope diameters
+  [m], each defaulting to `0.6`.
+- `wavelength_nm::Real`: Wavelength [nm], defaulting to `1550.0`.
 
-# Returns
+Satellite propagation and ID allocation may mutate package and node state.
 
-  - `Any`: The result of the evaluation function.
+See also [`simulate`](@ref).
 """
 function simulate_step(
     pairwise_fns::Vector{<:Function},
@@ -150,7 +155,7 @@ function simulate_step(
     receiver_diameter_m::Real=0.6,
     wavelength_nm::Real=1550.0,
 )
-    links::Vector{Link} = []
+    links = Link[]
     for i in 1:length(nodes)
         for j in (i+1):length(nodes)
             link = create_link(
@@ -172,34 +177,42 @@ function simulate_step(
 end
 
 """
-    simulate(nodes::Vector{Node}, duration_s::Integer, step_s::Integer) -> Vector{Any}
+    simulate(nodes::Vector{Node}, duration_s::Integer, step_s::Integer;
+             epoch=JD_J2000, pairwise_fns=[downlink_pairwise_fn],
+             evaluation_fn=default_evaluation_fn, transmitter_diameter_m=0.6,
+             receiver_diameter_m=0.6, wavelength_nm=1550.0)
 
-Simulate network behavior over a specified duration and time step.
+Simulate a network from `epoch` at elapsed times `0:step_s:duration_s` [s].
+The initial epoch is included; the final duration is sampled only if it is a step
+multiple. Print a progress line for each step and collect its evaluation result.
 
 # Arguments
 
-  - `nodes::Vector{Node}`: Nodes in network (satellites and ground stations).
-  - `duration_s::Integer`: Total simulation duration [s].
-  - `step_s::Integer`: Time step for simulation [s].
+- `nodes`: Network nodes; their order determines endpoint order for pair construction.
+- `duration_s`: Nonnegative simulation duration [s].
+- `step_s`: Positive sampling interval [s].
 
-# Keyword Arguments
+# Keywords
 
-  - `epoch::Real=JD_J2000`: Epoch time for simulation [Julian date].
-  - `pairwise_fns::Vector{<:Function}=[downlink_pairwise_fn]`: Functions with signature
-    `(::Node, ::Node) -> Bool` to identify valid pairs of nodes for link creation.
-  - `evaluation_fn::Function=default_evaluation_fn`: Function with signature
-    `(::Vector{Link}) -> Any` to evaluate current state of network links.
-  - `transmitter_diameter_m::Real=0.6`: Transmitting telescope diameter [m].
-  - `receiver_diameter_m::Real=0.6`: Receiving telescope diameter [m].
-  - `wavelength_nm::Real=1550.0`: Wavelength [nm].
+- `epoch::Real`: Initial Julian date [days]. Defaults to `JD_J2000`.
+- `pairwise_fns::Vector{<:Function}`: Candidate-pair predicates. Defaults to
+  `[downlink_pairwise_fn]`.
+- `evaluation_fn::Function`: Link-vector metric. Defaults to `default_evaluation_fn`.
+- `transmitter_diameter_m::Real`, `receiver_diameter_m::Real`: Telescope diameters
+  [m], each defaulting to `0.6`.
+- `wavelength_nm::Real`: Wavelength [nm], defaulting to `1550.0`.
 
 # Returns
 
-  - `Vector{Any}`: Results of the evaluation function at each time step.
+A `Vector{Any}` containing one metric per sampled time. Satellite propagators are
+mutated and new link IDs are allocated during evaluation.
 
 # Throws
 
-  - `ArgumentError`: If any of the input parameters are invalid.
+- `ArgumentError` for a negative duration, nonpositive step, non-finite epoch,
+  or negative/non-finite telescope diameter or wavelength.
+
+See also [`simulate_step`](@ref), [`create_link`](@ref).
 """
 function simulate(
     nodes::Vector{Node},
@@ -221,7 +234,7 @@ function simulate(
         throw(ArgumentError("epoch must be finite, got $epoch"))
     end
 
-    metrics::Vector{Any} = []
+    metrics = Any[]
     for t in 0.0:step_s:duration_s
         println("Simulating time step $t seconds...")
         push!(
@@ -239,4 +252,6 @@ function simulate(
     end
 
     return metrics
+end
+
 end
