@@ -1,100 +1,73 @@
-using GeoDatasets: landseamask
-using PyCall: pyimport
-using PyPlot: gca, pcolormesh, plt, scatter
+"""
+    VisualizeMap
 
-const 🌎_LOW = landseamask(; resolution=('c'), grid=5)
+Public map-plotting entry points. Load PyPlot to activate their implementations
+from the optional extension; selection maps additionally require Python Cartopy.
+"""
+module VisualizeMap
+
+export plot_gses, plot_gs_selections
 
 """
-    plot_gses(gses)
+    plot_gses(gses::Vector)
 
-Plot ground stations on a map.
+Draw ground stations over a coarse land-sea mask on the current Matplotlib axes.
+Station components are `(latitude, longitude[, height])` with angles [rad]; height
+is ignored. Axes use longitude and latitude [deg]. Return `nothing`; this function
+does not call `show`.
 
-# Arguments
+# Backend
 
-  - `gses::Vector`: Ground station coordinates.
+Install and load `PyPlot` with `using PyPlot` to activate the plotting extension.
+The coarse mask is loaded and cached on first use.
+
+# Throws
+
+- `ArgumentError` if the optional plotting backend has not been loaded.
+
+See also [`plot_gs_selections`](@ref).
 """
-function plot_gses(gses::Vector)
-    lats = [gs[1] / π * 180 for gs in gses]
-    lons = [gs[2] / π * 180 for gs in gses]
-    pcolormesh(🌎_LOW[1], 🌎_LOW[2], 🌎_LOW[3]')
-    scatter(lons, lats; marker="v", color="pink")
-    gca().set_aspect(1)
+function plot_gses(args...; kwargs...)
+    return throw(
+        ArgumentError(
+            "Load the optional plotting backend with `using PyPlot` before calling plot_gses.",
+        ),
+    )
 end
 
 """
-    plot_gs_selections(spacing, pop_ctr_gses, selected_gs_importances)
+    plot_gs_selections(spacing::Integer, pop_ctr_gses::Vector,
+                       selected_gs_importances::Dict)
 
-Plot selection of ground stations from grid experiment on a map.
+Display population centers and selected stations on a Cartopy Plate Carrée map.
+Create a figure, add geographic features, call Matplotlib's `show`, and return
+`nothing`. Marker areas are normalized independently within each group.
 
 # Arguments
 
-  - `spacing::Integer`: Spacing of grid in kilometers.
-  - `pop_ctr_gses::Vector`: Population center ground station coordinates.
-  - `selected_gs_importances::Dict`: Selected ground station coordinates mapped to their
-    importances.
+- `spacing`: Grid spacing [km], used in the plot title.
+- `pop_ctr_gses`: Entries `(coordinates, weight)`, with station latitude and
+  longitude [rad] in `coordinates`.
+- `selected_gs_importances`: Map from station coordinate tuples [rad] to weights.
+  Both groups must be nonempty; nonconstant weights are needed for finite marker areas.
+
+# Backend
+
+Install and load `PyPlot` with `using PyPlot`. Its Python environment must also
+provide `cartopy`; geographic features may require data downloads on first use.
+
+# Throws
+
+- `ArgumentError` if the optional plotting backend has not been loaded.
+
+See also [`plot_gses`](@ref).
 """
-function plot_gs_selections(
-    spacing::Integer, pop_ctr_gses::Vector, selected_gs_importances::Dict
-)
-    # Get CRS and features
-    ccrs = pyimport("cartopy.crs")
-    cfeat = pyimport("cartopy.feature")
-
-    # Create figure and axis with PlateCarree projection
-    fig = plt.figure(; figsize=(10, 5))
-    ax = fig.add_subplot(1, 1, 1; projection=ccrs.PlateCarree())
-
-    # Plot coatlines, borders, and background image
-    ax.coastlines(; linewidth=0.5)
-    ax.add_feature(cfeat.BORDERS; linewidth=0.5)
-    ax.stock_img()
-
-    # Plot the population centers
-    lats = [gs[1][1] / π * 180 for gs in pop_ctr_gses]
-    lons = [gs[1][2] / π * 180 for gs in pop_ctr_gses]
-    weights = [gs[2] for gs in pop_ctr_gses]
-
-    max_weight = maximum(weights)
-    min_weight = minimum(weights)
-    sizes = [(weight - min_weight) / (max_weight - min_weight) * 100 for weight in weights]
-
-    ax.scatter(
-        lons,
-        lats;
-        marker="v",
-        color="blue",
-        alpha=0.5,
-        s=sizes,
-        transform=ccrs.PlateCarree(),
-        label="Population Centers",
-        zorder=5,
+function plot_gs_selections(args...; kwargs...)
+    return throw(
+        ArgumentError(
+            "Load the optional plotting backend with `using PyPlot` before calling plot_gs_selections.",
+        ),
     )
+end
 
-    # Plot the selected ground stations with importance values
-    selected_lats = [gs[1] / π * 180 for gs in keys(selected_gs_importances)]
-    selected_lons = [gs[2] / π * 180 for gs in keys(selected_gs_importances)]
-    selected_importances = collect(values(selected_gs_importances))
-
-    max_importance = maximum(selected_importances)
-    min_importance = minimum(selected_importances)
-    selected_sizes = [
-        (importance - min_importance) / (max_importance - min_importance) * 100 for
-        importance in selected_importances
-    ]
-
-    ax.scatter(
-        selected_lons,
-        selected_lats;
-        marker="o",
-        color="red",
-        alpha=0.5,
-        s=selected_sizes,
-        transform=ccrs.PlateCarree(),
-        label="Selected Ground Stations",
-        zorder=5,
-    )
-
-    # Display the map
-    plt.title("Ground Stations Selected from $(spacing) km Grid")
-    plt.show()
 end
