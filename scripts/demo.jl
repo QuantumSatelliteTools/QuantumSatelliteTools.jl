@@ -7,36 +7,18 @@ using Statistics: mean
 using SatelliteToolboxPropagators: Propagators
 
 using QuantumSatelliteTools
-using QuantumSatelliteTools.Constants: SECONDS_PER_DAY
-using QuantumSatelliteTools.Types: GS, Propagator
-using QuantumSatelliteTools.Helpers: _to_float64
+using QuantumSatelliteTools.AstronomyGeometry: GS, SECONDS_PER_DAY
 using QuantumSatelliteTools.FreespaceChannels: FreespaceChannel
-using QuantumSatelliteTools.GenerateGroundStations: generate_equispaced_gses
-using QuantumSatelliteTools.GenerateSatellites: generate_regular_array_TLEs
-using QuantumSatelliteTools.LossCalculation: total_loss
+using QuantumSatelliteTools.GroundStations: generate_equispaced_gses
+using QuantumSatelliteTools.Satellites: Propagator, generate_regular_array_TLEs
+using QuantumSatelliteTools.LossCalculation: total_loss_prob
 
 """
-    build_constellation(
-        name_prefix::String,
-        orbital_planes::Integer,
-        sats_per_plane::Integer, 
-        altitude_km::Real, 
-        inclination_rad::Real, 
-    ) -> Vector{Propagator}
+    build_constellation(; name_prefix, orbital_planes, sats_per_plane,
+                         altitude_km, inclination_rad)
 
-Build simple synthetic satellite constellation and initialize SGP4 propagators.
-
-# Arguments
-
-  - `name_prefix::String`: Satellite naming prefix.
-  - `orbital_planes::Integer`: Number of orbital planes.
-  - `sats_per_plane::Integer`: Satellites per plane.
-  - `altitude_km::Real`: Orbital altitude [km].
-  - `inclination_rad::Real`: Orbital inclination [rad].
-
-# Returns
-
-  - `Vector{Propagator}`: SGP4 propagators for generated satellites.
+Return fresh SGP4 propagators for a synthetic constellation. Altitude uses [km] and inclination uses [rad]; other keywords follow
+`generate_regular_array_TLEs`.
 """
 function build_constellation(;
     name_prefix::String,
@@ -56,36 +38,14 @@ function build_constellation(;
 end
 
 """
-    evaluate_constellation(
-        propagators::Vector{Propagator},
-        gses::Vector{GS};
-        duration_s::Integer=5400,
-        step_s::Integer=300
-    ) -> NamedTuple
+    evaluate_constellation(propagators::Vector{Propagator}, gses::Vector{GS};
+                           duration_s=5400, step_s=300)
 
-Evaluate constellation performance metrics on a grid of times and ground stations.
-
-Metrics:
-
-  - `coverage_fraction`: fraction of (station, time) points with >= 1 visible satellite.
-  - `mean_visible_satellites`: average number of visible satellites per (station, time).
-  - `mean_best_link_transmissivity`: mean of the best visible link transmissivity per
-    covered point.
-
-# Arguments
-
-  - `propagators::Vector{Propagator}`: Satellite propagators.
-  - `gses::Vector{GS}`: Ground station locations.
-  - `duration_s::Real=5400`: Simulation duration [s].
-  - `step_s::Real=300`: Time step [s].
-
-# Returns
-
-  - `NamedTuple` with fields:
-      + `satellites::Integer`
-      + `coverage_fraction::Real`
-      + `mean_visible_satellites::Real`
-      + `mean_best_link_transmissivity::Real`
+Advance the supplied propagators over `0:step_s:duration_s` [s], starting at their
+first element epoch. Return a named tuple containing satellite count, covered
+station/time fraction, mean visible satellite count, and mean best-link
+transmission over covered station/time points. Station angles use [rad].
+Propagators are mutated.
 """
 function evaluate_constellation(
     propagators::Vector{Propagator},
@@ -93,7 +53,7 @@ function evaluate_constellation(
     duration_s::Real=5400,
     step_s::Real=300,
 )
-    t₀ = propagators[1].sgp4d.epoch
+    t₀ = Propagators.epoch(first(propagators))
 
     total_points = 0
     covered_points = 0
@@ -112,8 +72,7 @@ function evaluate_constellation(
                 channel = FreespaceChannel(sat, gs; time=t)
                 if !isnothing(channel)
                     visible_count += 1
-                    # total_loss returns failure probability, so success = 1 - loss.
-                    link_transmissivity = 1 - total_loss(channel)
+                    link_transmissivity = 1 - total_loss_prob(channel)
                     best_transmissivity = max(best_transmissivity, link_transmissivity)
                 end
             end
@@ -138,18 +97,10 @@ function evaluate_constellation(
 end
 
 """
-    print_comparison(
-        title_a::String, metrics_a::NamedTuple, title_b::String, metrics_b::NamedTuple
-    ) -> Nothing
+    print_comparison(title_a::String, metrics_a::NamedTuple,
+                     title_b::String, metrics_b::NamedTuple)
 
-Print a compact comparison table of two constellation configurations.
-
-# Arguments
-
-  - `title_a::String`: First configuration title.
-  - `metrics_a::NamedTuple`: First configuration metrics.
-  - `title_b::String`: Second configuration title.
-  - `metrics_b::NamedTuple`: Second configuration metrics.
+Print constellation sizes, coverage, visibility, and transmission side by side.
 """
 function print_comparison(
     title_a::String, metrics_a::NamedTuple, title_b::String, metrics_b::NamedTuple
@@ -177,15 +128,13 @@ function print_comparison(
         metrics_a.mean_best_link_transmissivity,
         metrics_b.mean_best_link_transmissivity
     )
-    println("---------------------------------------------------------------")
+    return println("---------------------------------------------------------------")
 end
 
-# 1) Build a small deterministic set of ground stations.
-# We use an odd n so the Fibonacci-based equispaced generator is valid.
-gses::Vector{GS} = [_to_float64(gs) for gs in generate_equispaced_gses(9)]
+# An odd count is required by the symmetric Fibonacci lattice.
+gses::Vector{GS} = generate_equispaced_gses(9)
 
-# 2) Define two simple synthetic constellations to compare.
-# A = sparse, B = denser constellation with more orbital planes/satellites.
+# Compare sparse and dense constellations at the same altitude and inclination.
 constellation_a = build_constellation(;
     name_prefix="SPARSE",
     orbital_planes=4,
@@ -201,7 +150,6 @@ constellation_b = build_constellation(;
     inclination_rad=deg2rad(53.0),
 )
 
-# 3) Simulate both over a short time horizon and compare quantitative metrics.
 metrics_a = evaluate_constellation(constellation_a, gses; duration_s=5400, step_s=300)
 metrics_b = evaluate_constellation(constellation_b, gses; duration_s=5400, step_s=300)
 
@@ -210,10 +158,9 @@ print_comparison("Sparse (4x4)", metrics_a, "Dense (8x8)", metrics_b)
 println("\nInterpretation:")
 println(
     "- Higher coverage means more ground stations have " *
-        "at least one visible satellite at sampled times.",
+    "at least one visible satellite at sampled times.",
 )
 println(
     "- Higher mean best-link transmissivity means " *
-        "the strongest available link is better on average.",
+    "the strongest available link is better on average.",
 )
-
