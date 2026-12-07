@@ -12,8 +12,10 @@ repository root:
 julia --project=. test/runtests.jl
 ```
 
-The runner loads shared TLE fixtures in `test_tles.jl` before including the
-individual test files.
+The runner loads shared TLE fixtures in `fixtures/tles.jl` before including the
+domain-grouped files under `physics/`, `inputs/`, and `network/`. Research-preset
+tests live in `experiments/test/runtests.jl` and run separately with the experiment
+environment (or the root environment for the constellation-only checks).
 
 ## Scope and dependencies
 
@@ -27,16 +29,20 @@ tests use GeoDatasets land-sea masks, which may require a download on first use.
 Plotting, fresh-process loading, and module-structure checks are outside the
 suite's scope.
 
-## Known issues and deferred coverage
+## Model coverage
 
-One simulator assertion is marked `@test_broken`: constructing a ground-station/
-satellite link in reversed endpoint order raises `MethodError`. Replace the
-marker with `@test` when the source logic is fixed.
+Channel tests cover both ground/satellite endpoint orders and endpoint heights.
+Loss tests cover atmospheric-layer boundaries and numerical extremes. Frozen-orbit
+unit tests use a local degree-three gravity model, with no gravity-data downloads.
+The atmospheric model remains a plane-layer approximation; horizontal and
+satellite-pair atmospheric crossings are outside its supported geometry.
 
-Catalog fetching, filtering, persistence, and frozen-orbit dependency-contract
-tests are deferred until the relevant interfaces are refactored. The known TLE
-serialization, Starlink updating, and frozen-orbit angle-conversion defects remain
-tracked in the [refactoring review](../REFACTORING_REVIEW.md).
+Simulation tests cover explicit epochs, sample boundaries, callable predicates and
+metrics, optional progress, and repeat runs. Network tests check role validation,
+shared state, and identity/hash stability under mutation.
+
+Station tests check retained ordering/types, exact duplicates, count/limit edge
+cases, partial results, RNG independence, and grid callback validation.
 
 ## Coverage
 

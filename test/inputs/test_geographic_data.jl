@@ -1,6 +1,6 @@
 using Test: @test, @testset, @test_throws
 
-using QuantumSatelliteTools.Constants: LAND_SEA_MASK
+using QuantumSatelliteTools.GeographicData: LAND_SEA_MASK
 using QuantumSatelliteTools.GeographicData: LandSeaMask, land_sea_mask
 
 @testset "Lazy geographic data" begin
@@ -34,5 +34,4 @@ using QuantumSatelliteTools.GeographicData: LandSeaMask, land_sea_mask
             @test_throws ErrorException land_sea_mask(mask)
         end
     end
-
 end

@@ -1,14 +1,17 @@
 using Test: @testset, @test, @test_nowarn, @test_throws
 using Statistics: mean
+using Random: Xoshiro, rand, default_rng
+using StaticArrays: SVector
 using CSV: Rows
 
 using Suppressor: @capture_out
 
 using QuantumSatelliteTools
-using QuantumSatelliteTools.Constants
-using QuantumSatelliteTools.Types
-using QuantumSatelliteTools.Helpers
-using QuantumSatelliteTools.GenerateGroundStations
+using QuantumSatelliteTools.AstronomyGeometry
+using QuantumSatelliteTools.Network
+using QuantumSatelliteTools.Satellites: Propagator
+using QuantumSatelliteTools.FreespaceChannels: Conditions, clear, fog, rain, snow
+using QuantumSatelliteTools.GroundStations
 
 # Helpers
 
@@ -37,7 +40,7 @@ function is_approx_in(point, collection; atol=1e-3)
 end
 
 function in_coord_range(gs::GS)
-    return -π/2 <= gs[1] <= π/2 && -π <= gs[2] <= π
+    return -π / 2 <= gs[1] <= π / 2 && -π <= gs[2] <= π
 end
 
 const NYC = (deg2rad(40.7), deg2rad(-73.9))
@@ -46,39 +49,40 @@ const TOKYO = (deg2rad(35.7), deg2rad(139.7))
 const SYDNEY = (deg2rad(-33.9), deg2rad(151.2))
 const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
-@testset "GenerateGroundStations" begin
+@testset "GroundStations" begin
     @testset "station utilities" begin
-        @test GenerateGroundStations._parse_lat_lon("45", "-90") == (deg2rad(45), deg2rad(-90))
+        @test GroundStations._parse_lat_lon("45", "-90") == (deg2rad(45), deg2rad(-90))
         @test is_duplicate((0, 0), [(0.0, 0.0, 100.0)])
         @test !is_duplicate((1, 0), [(0.0, 0.0)])
     end
 
     @testset "is_outside_min_distance" begin
         @testset "basic functionality" begin
-            @test is_outside_min_distance(π/4, -2π/3, [], 100) == true
-            @test is_outside_min_distance(π/4, π/2, [(0, 0, 0)], 100) == true
+            @test is_outside_min_distance(π / 4, -2π / 3, [], 100) == true
+            @test is_outside_min_distance(π / 4, π / 2, [(0, 0, 0)], 100) == true
             @test is_outside_min_distance(0, 0, [(1.7e-4, 1.7e-4, 0)], 500) == false
-            @test is_outside_min_distance(π/4, -2π/3, [(π/4, -2π/3, 0)], 10) == false
+            @test is_outside_min_distance(π / 4, -2π / 3, [(π / 4, -2π / 3, 0)], 10) ==
+                false
         end
 
         @testset "multiple stations" begin
-            gses = [(0, 0, 0), (π/18, π/18, 0.0), (-π/18, π/18, 0)]
-            @test is_outside_min_distance(π/3, 2π/3, gses, 100) == true
+            gses = [(0, 0, 0), (π / 18, π / 18, 0.0), (-π / 18, π / 18, 0)]
+            @test is_outside_min_distance(π / 3, 2π / 3, gses, 100) == true
             @test is_outside_min_distance(1.7e-4, 1.7e-4, gses, 100) == false
         end
 
         @testset "geographic edge cases" begin
             @test is_outside_min_distance(0, π, [(0, 0, 0)], 1000) == true    # Antipodal
-            @test is_outside_min_distance(π/2, 0, [(0, 0, 0)], 100) == true   # North Pole
+            @test is_outside_min_distance(π / 2, 0, [(0, 0, 0)], 100) == true   # North Pole
             @test is_outside_min_distance(0, -π, [(0, π, 0)], 100) == false   # Date line
         end
 
         @testset "distance thresholds" begin
             @test is_outside_min_distance(
-                deg2rad(45.01), deg2rad(-120.01), [(π/4, -2π/3, 0)], 0
+                deg2rad(45.01), deg2rad(-120.01), [(π / 4, -2π / 3, 0)], 0
             ) == true
             @test is_outside_min_distance(1.7e-4, 1.7e-4, [(0, 0, 0)], 1) == true
-            @test is_outside_min_distance(π/18, π/18, [(0, 0, 0)], 5000) == false
+            @test is_outside_min_distance(π / 18, π / 18, [(0, 0, 0)], 5000) == false
         end
 
         @testset "altitude variations" begin
@@ -88,12 +92,12 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
         end
 
         @testset "dense station network" begin
-            gses = [(deg2rad(i*10), deg2rad(i*10), 0) for i in -5:5 for j in -9:9]
+            gses = [(deg2rad(i * 10), deg2rad(i * 10), 0) for i in -5:5 for j in -9:9]
             @test is_outside_min_distance(deg2rad(85), deg2rad(170), gses, 100) == true
         end
 
         @testset "return type" begin
-            @test is_outside_min_distance(π/4, π/2, [], 100) isa Bool
+            @test is_outside_min_distance(π / 4, π / 2, [], 100) isa Bool
         end
 
         @testset "error handling" begin
@@ -123,18 +127,18 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test is_land(deg2rad(-33.9), deg2rad(152)) == false   # Near Sydney
 
             # Ocean
-            @test is_land(π/6, deg2rad(-50)) == false              # Mid-Atlantic
+            @test is_land(π / 6, deg2rad(-50)) == false              # Mid-Atlantic
             @test is_land(0, deg2rad(-140)) == false               # Pacific Ocean
-            @test is_land(π/18, deg2rad(70)) == false              # Indian Ocean
+            @test is_land(π / 18, deg2rad(70)) == false              # Indian Ocean
         end
 
         @testset "special regions" begin
             # Poles
-            @test is_land(π/2, 0) == false                      # North Pole
-            @test is_land(-π/2, 0) == true                      # South Pole
+            @test is_land(π / 2, 0) == false                      # North Pole
+            @test is_land(-π / 2, 0) == true                      # South Pole
 
             # Deserts
-            @test is_land(π/9, deg2rad(5)) == true              # Sahara Desert
+            @test is_land(π / 9, deg2rad(5)) == true              # Sahara Desert
             @test is_land(deg2rad(-25), deg2rad(133)) == true   # Australian Outback
 
             # Around Prime Meridian
@@ -143,11 +147,11 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
             # Around International Date Line
             @test is_land(deg2rad(-41), deg2rad(175)) == true   # New Zealand
-            @test is_land(π/4, π) == false                      # Far from land
+            @test is_land(π / 4, π) == false                      # Far from land
 
             # Around Equator
-            @test is_land(0, π/9) == true                       # Africa
-            @test is_land(0, -2π/3) == false                    # Pacific Ocean
+            @test is_land(0, π / 9) == true                       # Africa
+            @test is_land(0, -2π / 3) == false                    # Pacific Ocean
         end
 
         @testset "return type" begin
@@ -186,9 +190,9 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test length(gses2) == 10
         end
 
-        @testset "timeout parameter" begin
-            gses_small = generate_population_center_gses(10; timeout=5)
-            gses_large = generate_population_center_gses(10)    # timeout = Inf
+        @testset "max_rows parameter" begin
+            gses_small = generate_population_center_gses(10; max_rows=5)
+            gses_large = generate_population_center_gses(10)    # max_rows = nothing
             @test 0 < length(gses_small) <= length(gses_large)
         end
 
@@ -196,28 +200,21 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test_nowarn generate_population_center_gses(3)
 
             output = @capture_out generate_population_center_gses(
-                5; timeout=3, verbose=true
+                5; max_rows=3, verbose=true
             )
-            @test occursin("Timeout", output)
+            @test occursin("Row limit", output)
         end
 
         @testset "other_gses parameter: builder pattern" begin
-            # Returns existing + new stations
             gses = generate_population_center_gses(5; other_gses=[NYC])
             @test length(gses) == 6
             @test is_approx_in(NYC, gses)
-
-            # Multiple existing stations
             existing = [NYC, LONDON, TOKYO, SYDNEY]
             gses = generate_population_center_gses(5; other_gses=existing)
             @test length(gses) == 9
             @test all(gs::GS -> is_approx_in(gs, gses), existing)
-
-            # Empty existing stations edge case
             gses = generate_population_center_gses(5; other_gses=[])
             @test length(gses) == 5
-
-            # Format compatibility
             gses = generate_population_center_gses(5; other_gses=[NYC])
             gses2 = generate_population_center_gses(5; other_gses=[(NYC[1], NYC[2], 0)])
             @test length(gses) == length(gses2) == 6
@@ -231,9 +228,11 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test check_min_distance_constraint(gses, min_dist)
         end
 
-        @testset "other_gses parameter: timeout constraint" begin
-            gses_small = generate_population_center_gses(10; other_gses=[NYC], timeout=5)
-            gses_large = generate_population_center_gses(10; other_gses=[NYC], timeout=Inf)
+        @testset "other_gses parameter: max_rows constraint" begin
+            gses_small = generate_population_center_gses(10; other_gses=[NYC], max_rows=5)
+            gses_large = generate_population_center_gses(
+                10; other_gses=[NYC], max_rows=nothing
+            )
             @test 1 <= length(gses_small) <= length(gses_large)
         end
 
@@ -259,7 +258,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
                 )
             end
             for val in [-Inf, -5, NaN]
-                @test_throws ArgumentError generate_population_center_gses(5; timeout=val)
+                @test_throws ArgumentError generate_population_center_gses(5; max_rows=val)
             end
             for val in [-Inf, NaN, Inf]
                 for gses in [(val, 0, 0), (0, val, 0), (0, 0, val)]
@@ -282,9 +281,13 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
         end
 
         @testset "catalog exhaustion returns partial results" begin
-            catalog_size = count(_ -> true, Rows(GenerateGroundStations.CITY_DATA_FILE))
+            catalog_size = count(_ -> true, Rows(GroundStations.CITY_DATA_FILE))
             rows = generate_population_center_gses(Val(:rows), catalog_size + 1)
-            @test length(rows) == catalog_size
+            expected = Set(
+                (parse(Float64, row.lat), parse(Float64, row.lng)) for
+                row in Rows(GroundStations.CITY_DATA_FILE)
+            )
+            @test length(rows) == length(expected)
         end
 
         @testset "min_distance parameter" begin
@@ -297,9 +300,9 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test check_min_distance_constraint(gses, min_dist)
         end
 
-        @testset "timeout parameter" begin
-            rows_small = generate_population_center_gses(Val(:rows), 100; timeout=5)
-            rows_large = generate_population_center_gses(Val(:rows), 100)   # timeout = Inf
+        @testset "max_rows parameter" begin
+            rows_small = generate_population_center_gses(Val(:rows), 100; max_rows=5)
+            rows_large = generate_population_center_gses(Val(:rows), 100)   # max_rows = nothing
             @test 0 < length(rows_small) <= length(rows_large)
         end
 
@@ -307,9 +310,9 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test_nowarn generate_population_center_gses(Val(:rows), 3)
 
             output = @capture_out generate_population_center_gses(
-                Val(:rows), 5; timeout=3, verbose=true
+                Val(:rows), 5; max_rows=3, verbose=true
             )
-            @test occursin("Timeout", output)
+            @test occursin("Row limit", output)
         end
 
         @testset "error handling" begin
@@ -322,7 +325,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             end
             for val in [-Inf, -5, NaN]
                 @test_throws ArgumentError generate_population_center_gses(
-                    Val(:rows), 5; timeout=val
+                    Val(:rows), 5; max_rows=val
                 )
             end
         end
@@ -373,28 +376,23 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test_nowarn generate_city_gses(["New York", "UnknownCity123"])
 
             output = @capture_out generate_city_gses(
-                ["New York", "UnknownCity123"]; other_gses=[NYC], verbose=true
+                ["New York", "UnknownCity123"];
+                other_gses=generate_city_gses(["New York"]),
+                verbose=true,
             )
             @test occursin("unknowncity123", output)
             @test occursin("Duplicate", output)
         end
 
         @testset "other_gses parameter: builder pattern" begin
-            # Returns existing + new stations
             gses = generate_city_gses(["London", "Tokyo", "Sydney"]; other_gses=[NYC])
             @test length(gses) == 4
             @test is_approx_in(NYC, gses)
-
-            # Multiple existing stations
             gses = generate_city_gses(["London", "Tokyo"]; other_gses=[NYC, SYDNEY])
             @test length(gses) == 4
             @test all(gs::GS -> is_approx_in(gs, gses), [NYC, SYDNEY])
-
-            # Empty existing stations edge case
             gses = generate_city_gses(["London", "Tokyo"]; other_gses=[])
             @test length(gses) == 2
-
-            # Format compatibility
             gses = generate_city_gses(["London", "Tokyo"]; other_gses=[NYC])
             gses2 = generate_city_gses(
                 ["London", "Tokyo"]; other_gses=[(NYC[1], NYC[2], 0)]
@@ -459,24 +457,24 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test check_min_distance_constraint(gses, 1000)
         end
 
-        @testset "timeout parameter" begin
-            gses = generate_random_gses(100; timeout=10, seed=42)
+        @testset "max_attempts parameter" begin
+            gses = generate_random_gses(100; max_attempts=10, seed=42)
             @test 1 <= length(gses) <= 10
 
             gses = generate_random_gses(
-                5; timeout=100, force_land=true, min_distance=500, seed=42
+                5; max_attempts=100, force_land=true, min_distance=500, seed=42
             )
             @test length(gses) <= 5
             @test all(is_land, gses)
 
-            gses = generate_random_gses(50; force_land=true, timeout=25, seed=42)
+            gses = generate_random_gses(50; force_land=true, max_attempts=25, seed=42)
             @test length(gses) <= 25
             @test all(is_land, gses)
 
             output = @capture_out generate_random_gses(
-                50; force_land=true, timeout=25, verbose=true, seed=42
+                50; force_land=true, max_attempts=25, verbose=true, seed=42
             )
-            @test occursin("Timeout", output)
+            @test occursin("Attempt limit", output)
         end
 
         @testset "seed parameter" begin
@@ -486,12 +484,6 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
             gses3 = generate_random_gses(10; seed=11111)
             @test gses1 != gses3
-            # @test !same_gses(gses1, gses3)
-
-            gses4 = generate_random_gses(10; seed=false)
-            gses5 = generate_random_gses(10; seed=false)
-            @test gses4 != gses5
-            # @test !same_gses(gses4, gses5)
         end
 
         @testset "verbose parameter" begin
@@ -516,9 +508,9 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test check_min_distance_constraint(gses, min_dist)
         end
 
-        @testset "other_gses parameter: timeout constraint" begin
-            gses_small = generate_random_gses(10; other_gses=[NYC], timeout=5, seed=42)
-            gses_large = generate_random_gses(10; other_gses=[NYC], timeout=Inf, seed=42)
+        @testset "other_gses parameter: max_attempts constraint" begin
+            gses_small = generate_random_gses(10; other_gses=[NYC], max_attempts=5, seed=42)
+            gses_large = generate_random_gses(10; other_gses=[NYC], seed=42)
             @test 1 <= length(gses_small) <= length(gses_large)
         end
 
@@ -550,7 +542,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
                 @test_throws ArgumentError generate_random_gses(5; min_distance=val)
             end
             for val in [-Inf, -5, NaN]
-                @test_throws ArgumentError generate_random_gses(5; timeout=val)
+                @test_throws ArgumentError generate_random_gses(5; max_attempts=val)
             end
             for val in [-Inf, NaN, Inf]
                 for gses in [(val, 0, 0), (0, val, 0), (0, 0, val)]
@@ -590,7 +582,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             gses = generate_equispaced_gses(25)
             lats = [lat for (lat, lon) in gses]
             lons = [lon for (lat, lon) in gses]
-            @test maximum(lats) - minimum(lats) > π/2
+            @test maximum(lats) - minimum(lats) > π / 2
             @test minimum(lats) < 0 && maximum(lats) > 0
             @test minimum(lons) < 0 && maximum(lons) > 0
 
@@ -631,8 +623,8 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             gses = generate_grid_gses(equatorial_distance_km=200)
             @test all(in_coord_range, gses)
 
-            near_equator = count(gs::GS -> abs(gs[1]) < π/6, gses)
-            near_poles = count(gs::GS -> abs(gs[1]) > 5*π/12, gses)
+            near_equator = count(gs::GS -> abs(gs[1]) < π / 6, gses)
+            near_poles = count(gs::GS -> abs(gs[1]) > 5 * π / 12, gses)
             @test near_equator > near_poles
         end
 
@@ -640,8 +632,8 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             gses = generate_grid_gses(equatorial_distance_km=600)
             lons = [lon for (lat, lon) in gses]
             lats = [lat for (lat, lon) in gses]
-            @test minimum(lons) < -π/2 && maximum(lons) > π/2
-            @test minimum(lats) < -π/4 && maximum(lats) > π/4
+            @test minimum(lons) < -π / 2 && maximum(lons) > π / 2
+            @test minimum(lats) < -π / 4 && maximum(lats) > π / 4
         end
 
         @testset "no duplicates" begin
@@ -664,13 +656,13 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             )
             @test length(gses) > 0
 
-            discount_poles = lat_rad -> abs(lat_rad) / (π/2)
+            discount_poles = lat_rad -> abs(lat_rad) / (π / 2)
             gses = generate_grid_gses(
                 equatorial_distance_km=500; discount_func=discount_poles
             )
 
-            near_poles = count(gs::GS -> abs(gs[1]) > 5*π/12, gses)
-            near_equator = count(gs::GS -> abs(gs[1]) < π/8, gses)
+            near_poles = count(gs::GS -> abs(gs[1]) > 5 * π / 12, gses)
+            near_equator = count(gs::GS -> abs(gs[1]) < π / 8, gses)
             @test near_equator >= near_poles
         end
 
@@ -734,5 +726,97 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
                 @test_throws expected generate_grid_gses(equatorial_distance_km=val)
             end
         end
+    end
+    @testset "generation contracts" begin
+        existing = [(0, 0, 100), (0, 0, 100)]
+        original = copy(existing)
+        results = (
+            ("population", generate_population_center_gses(0; other_gses=existing)),
+            ("cities", generate_city_gses(String[]; other_gses=existing)),
+            ("random", generate_random_gses(0; other_gses=existing, seed=1)),
+            (
+                "grid",
+                generate_grid_gses(; equatorial_distance_km=40000, other_gses=existing),
+            ),
+        )
+        for (name, result) in results
+            @testset "$name" begin
+                @test result isa Vector{GS}
+                @test result[1:2] == [Float64.(gs) for gs in existing]
+                @test all(gs -> all(value -> value isa Float64, gs), result)
+            end
+        end
+        @test existing == original
+        @test !is_outside_min_distance(1, 1, [(0.0, 0.0)], typemax(Int))
+        retained = [SVector(0, 0, 100)]
+        @test first(generate_random_gses(0; other_gses=retained)) ===
+            SVector(0.0, 0.0, 100.0)
+        @test_throws ArgumentError generate_population_center_gses(-1)
+        @test_throws ArgumentError generate_population_center_gses(Val(:rows), -1)
+        @test_throws ArgumentError generate_random_gses(-1)
+        @test_throws ArgumentError generate_equispaced_gses(-1)
+        @test isempty(generate_equispaced_gses(0))
+        @test isempty(generate_equispaced_gses(0; fail_on_even=false))
+
+        first_city = generate_population_center_gses(1)
+        next_city = generate_population_center_gses(1; other_gses=first_city)
+        @test first(next_city) == only(first_city)
+        @test length(next_city) == 2
+        @test next_city[2] != next_city[1]
+        @test generate_population_center_gses(1; other_gses=first_city, max_rows=1) ==
+            first_city
+        @test generate_population_center_gses(1; other_gses=first_city, max_rows=0) ==
+            first_city
+        @test isempty(generate_population_center_gses(Val(:rows), 1; max_rows=0))
+        @test isempty(generate_random_gses(1; max_attempts=0, seed=42))
+        @test generate_random_gses(0; other_gses=[(0, 0)], force_land=true, seed=42) ==
+            [(0.0, 0.0)]
+        candidate = generate_random_gses(1; seed=42)
+        @test generate_random_gses(1; other_gses=candidate, max_attempts=1, seed=42) ==
+            candidate
+        @test generate_random_gses(1; other_gses=candidate, min_distance=1e9, seed=42) ==
+            candidate
+        grid = generate_grid_gses(; equatorial_distance_km=40000)
+        extended = generate_grid_gses(;
+            equatorial_distance_km=40000, other_gses=[first(grid)]
+        )
+        @test length(extended) == length(grid)
+        @test length(unique(extended)) == length(extended)
+        for bad in (0.5, -1, Inf, NaN)
+            @test_throws ArgumentError generate_population_center_gses(1; max_rows=bad)
+            @test_throws ArgumentError generate_random_gses(1; max_attempts=bad)
+        end
+        @test_throws ArgumentError generate_grid_gses(; equatorial_distance_km=0)
+        @test_throws ArgumentError generate_grid_gses(; other_gses=[(Inf, 0)])
+        for adjustment in (-500, -501, Inf, NaN, nothing)
+            @test_throws ArgumentError generate_grid_gses(;
+                equatorial_distance_km=500, discount_func=lat -> adjustment
+            )
+        end
+    end
+
+    @testset "independent RNGs" begin
+        rng = Xoshiro(42)
+        reference = Xoshiro(42)
+        @test generate_random_gses(5; rng) == generate_random_gses(5; rng=reference)
+        @test rand(rng) == rand(reference)
+        @test generate_random_gses(5; seed=42) == generate_random_gses(5; rng=Xoshiro(42))
+        untouched = copy(default_rng())
+        generate_random_gses(5; seed=123)
+        @test rand(default_rng()) == rand(untouched)
+        for seed in (false, true, -1)
+            @test_throws ArgumentError generate_random_gses(1; seed)
+        end
+        @test_throws ArgumentError generate_random_gses(1; rng=Xoshiro(1), seed=1)
+        @test generate_random_gses(0; rng=Xoshiro(1)) == GS[]
+    end
+end
+
+@testset "Spacing numeric types and validation" begin
+    for spacing in (0, 1, 0.0f0, big"1.0", 1 // 2)
+        @test is_outside_min_distance(0, 0, GS[], spacing)
+    end
+    for spacing in (-1, -Inf, NaN, Inf)
+        @test_throws ArgumentError is_outside_min_distance(0, 0, GS[], spacing)
     end
 end

@@ -2,18 +2,21 @@ using Dates: DateTime
 using Random: Xoshiro, randn
 using Test: @testset, @test, @test_throws, @test_nowarn
 
+using LinearAlgebra: norm
+
 using StaticArrays: SVector
-using SatelliteToolboxBase: JD_J2000, WGS84_ELLIPSOID, Ellipsoid, OrbitStateVector, date_to_jd
+using SatelliteToolboxBase:
+    JD_J2000, WGS84_ELLIPSOID, Ellipsoid, OrbitStateVector, date_to_jd
 using SatelliteToolboxTle: read_tle
 using SatelliteToolboxPropagators: Propagators
 using SatelliteAnalysis: sun_position_mod
 using SatelliteToolboxTransformations: SatelliteToolboxTransformations
 
 using QuantumSatelliteTools
-using QuantumSatelliteTools.Constants
-using QuantumSatelliteTools.Types
-using QuantumSatelliteTools.Helpers
 using QuantumSatelliteTools.AstronomyGeometry
+using QuantumSatelliteTools.Network
+using QuantumSatelliteTools.Satellites: Propagator
+using QuantumSatelliteTools.FreespaceChannels: Conditions, clear, fog, rain, snow
 
 # Return fresh mutable propagation state for each test.
 function iss_state()
@@ -33,9 +36,6 @@ end
             left = (T(-2), T(0), T(0))
             right = (T(2), T(0), T(0))
             satellite = (T(7_000_000), T(0), T(0))
-
-            @test norm(point) == 5
-            @test norm(SVector(point)) == 5
 
             @test validate_coordinates(station) === nothing
             @test validate_coordinates(SVector(station)) === nothing
@@ -189,7 +189,6 @@ end
         end
     end
 
-    # Testing conversions in case implementation changes, currently external
     @testset "geodetic_to_ecef" begin
         #! format: off
         cases = [
@@ -289,8 +288,8 @@ end
         end
 
         @testset "450° = 90°" begin
-            ecef_450 = geodetic_to_ecef((0.0, 5π/2, 0.0))
-            ecef_90 = geodetic_to_ecef((0.0, π/2, 0.0))
+            ecef_450 = geodetic_to_ecef((0.0, 5π / 2, 0.0))
+            ecef_90 = geodetic_to_ecef((0.0, π / 2, 0.0))
 
             @test all(isapprox.(ecef_450, ecef_90; atol=1e-8, rtol=1e-9))
         end
@@ -421,7 +420,7 @@ end
                 (0.0, SEMIMAJOR_RADIUS, 0.0),
                 (0.0, -SEMIMAJOR_RADIUS, 0.0),
                 (-SEMIMAJOR_RADIUS, 0.0, 0.0),
-                # (-SEMIMAJOR_RADIUS, -0.0, 0.0), - broken
+                # Known boundary: negative signed-zero y can produce longitude -π.
             ]
             longitudes = [ecef_to_geodetic(point)[2] for point in points]
 
@@ -432,10 +431,10 @@ end
     @testset "geodetic_to_ecef & ecef_to_geodetic roundtrip" begin
         test_points = [
             (0.0, 0.0, 0.0),
-            (π/2, 0.0, 0.0),
-            (-π/2, 0.0, 0.0),
-            (π/4, π/3, 1000.0),
-            (π/4, -2π/3, 500_000.0),
+            (π / 2, 0.0, 0.0),
+            (-π / 2, 0.0, 0.0),
+            (π / 4, π / 3, 1000.0),
+            (π / 4, -2π / 3, 500_000.0),
             (0.7399264780724036, -1.2658364635579926, 80.0),
         ]
         roundtrips = [ecef_to_geodetic(geodetic_to_ecef(point)) for point in test_points]
@@ -469,15 +468,17 @@ end
             state = Propagators.propagate!(sat, elapsed_s, OrbitStateVector)
             expected = eci_to_ecef(state; time=time)
 
-            @test all(isapprox.(eci_to_ecef(sat; time=time), expected; atol=1e-6))
+            @test all(isapprox.(eci_to_ecef!(sat; time=time), expected; atol=1e-6))
             @test all(
                 isapprox.(
-                    eci_to_ecef(sat; time=DateTime(2026, 8, 13, 0, 30)), expected; atol=1e-6
+                    eci_to_ecef!(sat; time=DateTime(2026, 8, 13, 0, 30)),
+                    expected;
+                    atol=1e-6,
                 ),
             )
             @test all(
                 isapprox.(
-                    eci_to_geodetic(sat; time=time), ecef_to_geodetic(expected); atol=1e-6
+                    eci_to_geodetic!(sat; time=time), ecef_to_geodetic(expected); atol=1e-6
                 ),
             )
             @test !all(
@@ -488,7 +489,7 @@ end
         @testset "Propagator input with time" begin
             tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
             sat = Propagators.init(Val(:SGP4), tle)
-            ecef = eci_to_ecef(sat; time=sat.sgp4d.epoch)
+            ecef = eci_to_ecef!(sat; time=sat.sgp4d.epoch)
 
             @test length(ecef) == 3
             @test all(isreal.(ecef))
@@ -539,7 +540,7 @@ end
             @test length(geodetic) == 3
             @test geodetic isa Tuple
 
-            @test -π/2 <= geodetic[1] <= π/2
+            @test -π / 2 <= geodetic[1] <= π / 2
             @test -π <= geodetic[2] <= π
             @test geodetic[3] > 400_000    # ISS altitude ~400+ km
         end
@@ -547,9 +548,9 @@ end
         @testset "Propagator input with time" begin
             tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
             sat = Propagators.init(Val(:SGP4), tle)
-            lat, lon, h = eci_to_geodetic(sat; time=sat.sgp4d.epoch)
+            lat, lon, h = eci_to_geodetic!(sat; time=sat.sgp4d.epoch)
 
-            @test -π/2 <= lat <= π/2
+            @test -π / 2 <= lat <= π / 2
             @test -π <= lon <= π
             @test h > 400_000    # ISS altitude ~400+ km
         end
@@ -585,6 +586,31 @@ end
     end
 
     @testset "ellipsoid_line_intersection" begin
+        @testset "nonpositive semiaxes" begin
+            for T in (Int, Float32, Float64, BigFloat, Rational{Int}), axis in (T(-1), T(0))
+                @test_throws ArgumentError ellipsoid_line_intersection(
+                    axis, 1, (-2, 0, 0), (2, 0, 0)
+                )
+                @test_throws ArgumentError ellipsoid_line_intersection(
+                    1, axis, (-2, 0, 0), (2, 0, 0)
+                )
+            end
+        end
+
+        @testset "coincident endpoints do not define a line" begin
+            for point in ((0, 0, 0), (1, 0, 0), (2, 0, 0)), only_between in (false, true)
+                @test_throws ArgumentError ellipsoid_line_intersection(
+                    1, 1, point, point; only_between
+                )
+                @test_throws ArgumentError ellipsoid_line_intersection(
+                    1, 1, SVector(point), SVector(point); only_between
+                )
+                @test_throws ArgumentError ellipsoid_line_intersection(
+                    1, 1, point, SVector(Float64.(point)); only_between
+                )
+            end
+        end
+
         @testset "line through center" begin
             p1, p2 = (2, 0, 0), (-2, 0, 0)
             xs = ellipsoid_line_intersection(1, 1, p1, p2)
@@ -655,7 +681,7 @@ end
 
     @testset "gs_gs_distance" begin
         @testset "same location" begin
-            gs, gs_mid = (0, 0, 0), (π/4, -2π/3, 100.0)
+            gs, gs_mid = (0, 0, 0), (π / 4, -2π / 3, 100.0)
             dist = gs_gs_distance(gs, gs)
             dist_mid = gs_gs_distance(gs_mid, gs_mid)
 
@@ -664,7 +690,7 @@ end
         end
 
         @testset "symmetry" begin
-            gs1, gs2 = (0, 0, 0), (π/4, π/2, 0.0)
+            gs1, gs2 = (0, 0, 0), (π / 4, π / 2, 0.0)
             dist1 = gs_gs_distance(gs1, gs2)
             dist2 = gs_gs_distance(gs2, gs1)
 
@@ -673,9 +699,9 @@ end
 
         @testset "non-negative" begin
             test_pairs = [
-                ((0, 0, 0), (π/4, π/4, 0.0)),
-                ((π/2, 0.0, 0.0), (-π/2, 0.0, 0.0)),
-                ((π/4, -2π/3, 100.0), (deg2rad(35), deg2rad(-110), 500.0)),
+                ((0, 0, 0), (π / 4, π / 4, 0.0)),
+                ((π / 2, 0.0, 0.0), (-π / 2, 0.0, 0.0)),
+                ((π / 4, -2π / 3, 100.0), (deg2rad(35), deg2rad(-110), 500.0)),
             ]
             dists = [gs_gs_distance(gs1, gs2) for (gs1, gs2) in test_pairs]
 
@@ -683,15 +709,15 @@ end
         end
 
         @testset "equator quarter circle" begin
-            gs1, gs2 = (0, 0, 0), (0.0, π/2, 0.0)
+            gs1, gs2 = (0, 0, 0), (0.0, π / 2, 0.0)
             dist = gs_gs_distance(gs1, gs2)
-            expected_dist = (π/2) * SEMIMAJOR_RADIUS
+            expected_dist = (π / 2) * SEMIMAJOR_RADIUS
 
             @test isapprox(dist, expected_dist; rtol=0.01)
         end
 
         @testset "explicit format tags" begin
-            gs1, gs2 = (0, 0, 0), (π/4, π/2, 0.0)
+            gs1, gs2 = (0, 0, 0), (π / 4, π / 2, 0.0)
             dist = gs_gs_distance(gs1, gs2)
             dist_latlon = gs_gs_distance(Val(:lat_lon), gs1, gs2)
 
@@ -701,7 +727,7 @@ end
         @testset "ECEF format" begin
             ecef1, ecef2 = (SEMIMAJOR_RADIUS, 0.0, 0.0), (0.0, SEMIMAJOR_RADIUS, 0.0)
             dist = gs_gs_distance(Val(:ECEF), ecef1, ecef2)
-            expected_dist = (π/2) * SEMIMAJOR_RADIUS
+            expected_dist = (π / 2) * SEMIMAJOR_RADIUS
 
             @test isapprox(dist, expected_dist; rtol=0.01)
         end
@@ -722,7 +748,7 @@ end
         end
 
         @testset "poles" begin
-            gs1, gs2 = (π/2, 0, 0), (-π/2, 0, 0)
+            gs1, gs2 = (π / 2, 0, 0), (-π / 2, 0, 0)
             dist = gs_gs_distance(gs1, gs2)
             expected_dist = π * SEMIMINOR_RADIUS
 
@@ -739,7 +765,7 @@ end
         end
 
         @testset "return type" begin
-            gs1, gs2 = (0, 0, 0), (π/4, π/4, 0.0)
+            gs1, gs2 = (0, 0, 0), (π / 4, π / 4, 0.0)
             dist = gs_gs_distance(gs1, gs2)
 
             @test dist isa Number
@@ -755,9 +781,9 @@ end
         end
 
         @testset "2-tuple input" begin
-            gs1, gs2 = (0, 0), (0.0, π/2)
+            gs1, gs2 = (0, 0), (0.0, π / 2)
             dist = gs_gs_distance(gs1, gs2)
-            expected_dist = (π/2) * SEMIMAJOR_RADIUS
+            expected_dist = (π / 2) * SEMIMAJOR_RADIUS
 
             @test isapprox(dist, expected_dist; rtol=0.01)
         end
@@ -783,34 +809,34 @@ end
         epoch = iss.sgp4d.epoch
 
         @testset "Earth obstruction" begin
-            @test sat_sat_distance(iss, noaa; time=epoch) === nothing
-            @test sat_sat_distance(noaa, iss; time=epoch) === nothing
+            @test sat_sat_distance!(iss, noaa; time=epoch) === nothing
+            @test sat_sat_distance!(noaa, iss; time=epoch) === nothing
         end
 
         @testset "visible satellites" begin
             # These fixtures have an unobstructed line 30 minutes after their shared epoch.
             time = epoch + 30 / 1440
-            distance = sat_sat_distance(iss, noaa; time=time)
+            distance = sat_sat_distance!(iss, noaa; time=time)
             @test distance isa Real
             @test isapprox(distance, 3.3602821542511987e6; rtol=1e-8)
             @test 1_000_000 < distance < 20_000_000
-            @test isapprox(sat_sat_distance(noaa, iss; time=time), distance; rtol=1e-9)
+            @test isapprox(sat_sat_distance!(noaa, iss; time=time), distance; rtol=1e-9)
             @test isapprox(
                 sat_sat_distance(iss_tle, noaa_tle; time=time), distance; rtol=1e-9
             )
             @test isapprox(
-                sat_sat_distance(iss, noaa; time=DateTime(2026, 8, 13, 0, 30)),
+                sat_sat_distance!(iss, noaa; time=DateTime(2026, 8, 13, 0, 30)),
                 distance;
                 rtol=1e-9,
             )
 
-            later_distance = sat_sat_distance(iss, noaa; time=time + 1 / 1440)
+            later_distance = sat_sat_distance!(iss, noaa; time=time + 1 / 1440)
             @test later_distance isa Real
             @test !isapprox(later_distance, distance; rtol=1e-6)
         end
 
         @testset "same satellite" begin
-            distance = sat_sat_distance(iss, iss; time=epoch)
+            distance = sat_sat_distance!(iss, iss; time=epoch)
             @test distance == 0
         end
     end
@@ -834,11 +860,11 @@ end
             sun2 = sun_position(JD_J2000 + 90)  # 90 days later
 
             cos_angle =
-                (sun1[1]*sun2[1] + sun1[2]*sun2[2] + sun1[3]*sun2[3]) /
+                (sun1[1] * sun2[1] + sun1[2] * sun2[2] + sun1[3] * sun2[3]) /
                 (sqrt(sum(sun1 .^ 2)) * sqrt(sum(sun2 .^ 2)))
             angle = acos(clamp(cos_angle, -1, 1))
 
-            @test isapprox(angle, π/2; rtol=0.01)
+            @test isapprox(angle, π / 2; rtol=0.01)
         end
 
         @testset "random points all valid" begin
@@ -852,8 +878,7 @@ end
         end
 
         @testset "specific known cases" begin
-            # borrowed from SatelliteAnalysis:light_condition 
-            # tested here in case implementation changes
+            # Reference cases from SatelliteAnalysis.lighting_condition.
             time = DateTime(2021, 12, 8, 0, 0, 25)
 
             @testset "$expected" for (point, expected) in (
@@ -873,4 +898,54 @@ end
             end
         end
     end
+end
+
+@testset "coordinate conversion" begin
+    @test AstronomyGeometry._to_float64((1, 2)) === (1.0, 2.0)
+    @test AstronomyGeometry._to_float64(1, 2, 3) === (1.0, 2.0, 3.0)
+    @test AstronomyGeometry._to_float64(1, 2) === (1.0, 2.0)
+    @test AstronomyGeometry._to_float64(SVector(1, 2, 3)) === SVector(1.0, 2.0, 3.0)
+    @test AstronomyGeometry._JD_to_seconds(1) == 86400
+    @test AstronomyGeometry._JD_to_seconds(-0.5) == -43200
+end
+
+@testset "finite evaluation epochs" begin
+    sat, state = iss_state()
+    Propagators.propagate!(sat, 60)
+    previous_time = Propagators.last_instant(sat)
+    other = Propagators.init(
+        Val(:SGP4), read_tle(TEST_TLES[:NOAA18]; verify_checksum=false)
+    )
+    other_time = Propagators.last_instant(other)
+    tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
+    point = (7e6, 0.0, 0.0)
+    station = (0.0, 0.0)
+
+    for T in (Float32, Float64, BigFloat), time in (T(NaN), T(Inf), T(-Inf))
+        @test_throws ArgumentError AstronomyGeometry._to_JD(time)
+        @test_throws ArgumentError eci_to_ecef(state; time)
+        @test_throws ArgumentError eci_to_ecef(point; time)
+        @test_throws ArgumentError eci_to_ecef(point...; time)
+        @test_throws ArgumentError eci_to_geodetic(state; time)
+        @test_throws ArgumentError eci_to_geodetic(point; time)
+        @test_throws ArgumentError eci_to_geodetic(point...; time)
+        @test_throws ArgumentError eci_to_ecef!(sat; time)
+        @test_throws ArgumentError eci_to_geodetic!(sat; time)
+        @test_throws ArgumentError sat_sat_distance!(sat, other; time)
+        @test_throws ArgumentError sat_sat_distance(tle, tle; time)
+        @test_throws ArgumentError sun_position(time)
+        @test_throws ArgumentError light_at_point(point, time)
+        @test_throws ArgumentError FreespaceChannels.FreespaceChannel(sat, station; time)
+        @test_throws ArgumentError FreespaceChannels.FreespaceChannel(station, sat; time)
+        @test_throws ArgumentError FreespaceChannels.FreespaceChannel(sat, other; time)
+        @test Propagators.last_instant(sat) == previous_time
+        @test Propagators.last_instant(other) == other_time
+    end
+
+    for time in (0, -1, 2451545, 2451545.0f0, 2451545.0, big"2451545.0", 1 // 2)
+        @test AstronomyGeometry._to_JD(time) === time
+    end
+    @test AstronomyGeometry._to_JD(DateTime(2000, 1, 1, 12)) == JD_J2000
+    @test all(isfinite, sun_position(0))
+    @test all(isfinite, sun_position(-1))
 end

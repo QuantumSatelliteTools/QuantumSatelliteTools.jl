@@ -2,16 +2,16 @@ using Test: @testset
 
 using QuantumSatelliteTools
 
-include("test_tles.jl")
+include("fixtures/tles.jl")
 
 @testset "QuantumSatelliteTools.jl" begin
-    include("test_helpers.jl")
-    include("test_astronomy_geometry.jl")
-    include("test_types.jl")
-    include("test_freespace_channels.jl")
-    include("test_geographic_data.jl")
-    include("test_generate_ground_stations.jl")
-    include("test_loss_calculation.jl")
-    include("test_generate_satellites.jl")
-    include("test_simulator.jl")
+    include("physics/test_astronomy_geometry.jl")
+    include("physics/test_freespace_channels.jl")
+    include("physics/test_loss_calculation.jl")
+    include("network/test_network.jl")
+    include("inputs/test_geographic_data.jl")
+    include("inputs/test_ground_stations.jl")
+    include("inputs/test_satellite_catalog.jl")
+    include("inputs/test_satellites.jl")
+    include("network/test_simulator.jl")
 end
