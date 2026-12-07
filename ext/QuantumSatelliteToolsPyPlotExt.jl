@@ -1,18 +1,29 @@
 """
     QuantumSatelliteToolsPyPlotExt
 
-Optional PyPlot implementation of `VisualizeMap` entry points, activated when
-PyPlot and PyCall are loaded. Public plotting documentation lives in `VisualizeMap`.
+Optional map-plotting utilities, activated when PyPlot and PyCall are loaded.
+Access this module through `Base.get_extension(QuantumSatelliteTools,
+:QuantumSatelliteToolsPyPlotExt)`. Selection maps additionally require Cartopy.
 """
 module QuantumSatelliteToolsPyPlotExt
 
+export plot_gses, plot_gs_selections
+
 using QuantumSatelliteTools.GeographicData: LandSeaMask, land_sea_mask
-import QuantumSatelliteTools.VisualizeMap: plot_gses, plot_gs_selections
 using PyCall: pyimport
 using PyPlot: gca, pcolormesh, plt, scatter
 
 const PLOT_LAND_SEA_MASK = LandSeaMask('c', 5)
 
+"""
+    plot_gses(gses::Vector)
+
+Plot station `(latitude, longitude[, height])` tuples/vectors over a cached coarse
+land mask on the current Matplotlib axes. Input angles use [rad]; axes use [deg].
+Ignore height and return the aspect-setting result without calling `show`.
+
+See also [`plot_gs_selections`](@ref).
+"""
 function plot_gses(gses::Vector)
     latitudes_deg = [gs[1] / π * 180 for gs in gses]
     longitudes_deg = [gs[2] / π * 180 for gs in gses]
@@ -22,6 +33,20 @@ function plot_gses(gses::Vector)
     return gca().set_aspect(1)
 end
 
+"""
+    plot_gs_selections(spacing::Integer, pop_ctr_gses::Vector,
+                       selected_gs_importances::Dict)
+
+Display a Cartopy Plate Carrée map and return Matplotlib's `show` result.
+`spacing` [km] appears in the title. `pop_ctr_gses` contains `(coordinates, weight)`;
+`selected_gs_importances` maps coordinates to weights. Latitude/longitude use [rad].
+
+Both groups must be nonempty with nonconstant weights; normalize marker areas
+independently. Cartopy must be available in PyCall's Python environment; map
+features may download on first use.
+
+See also [`plot_gses`](@ref).
+"""
 function plot_gs_selections(
     spacing::Integer, pop_ctr_gses::Vector, selected_gs_importances::Dict
 )
