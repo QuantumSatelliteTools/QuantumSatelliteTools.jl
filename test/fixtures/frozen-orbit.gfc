@@ -1,0 +1,11 @@
+product_type gravity_field
+modelname frozen_orbit_fixture
+earth_gravity_constant 3.986004418e14
+radius 6378137.0
+max_degree 3
+errors no
+norm unnormalized
+end_of_head
+gfc 0 0 1.0 0.0
+gfc 2 0 -1.08262668e-3 0.0
+gfc 3 0 2.5324105e-6 0.0

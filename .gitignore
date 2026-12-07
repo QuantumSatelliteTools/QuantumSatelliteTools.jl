@@ -1,9 +1,4 @@
 /Manifest*.toml
 /docs/Manifest*.toml
 /docs/build/
-/databases/satcat.csv
-/databases/starlink.tle
-/scripts/aux_gses.txt
-/data
-.vscode
-.JuliaFormatter.toml
+/.vscode/
