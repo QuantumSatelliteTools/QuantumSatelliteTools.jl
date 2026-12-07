@@ -1,0 +1,19 @@
+name = "GroundStationPlacement"
+
+[deps]
+DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
+DrWatson = "634d3b9d-ee7a-5ddf-bec9-22491ea816e1"
+Graphs = "86223c79-3864-5bf0-83f7-82e725a168b6"
+PyCall = "438e738f-606a-5dbb-bf0a-cddfbfd45ab0"
+PyPlot = "d330b81b-6aea-500a-939a-2ce795aea3ee"
+QuantumSatelliteTools = "d86fc70c-de9e-43b7-b4e7-3a87415113cf"
+SatelliteToolboxBase = "9e17983a-0463-41a7-9a16-1682db6d8b66"
+SatelliteToolboxPropagators = "c2b69894-ea78-4e2b-9ba6-cedbbc3d14d7"
+SimpleWeightedGraphs = "47aef6b3-ad0c-573a-a1e2-d07658019622"
+
+[sources]
+QuantumSatelliteTools = {path = ".."}
+
+[compat]
+DrWatson = "2"
+julia = "1.12"
