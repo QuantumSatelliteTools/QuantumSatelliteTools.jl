@@ -1,7 +1,35 @@
 # QuantumSatelliteTools
 
-[See the documentation here](https://abpw.github.io/QuantumSatelliteTools.jl).
-
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://abpw.github.io/QuantumSatelliteTools.jl/stable/)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://abpw.github.io/QuantumSatelliteTools.jl/dev/)
 [![Build Status](https://github.com/abpw/QuantumSatelliteTools.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/abpw/QuantumSatelliteTools.jl/actions/workflows/CI.yml?query=branch%3Amain)
+
+**QuantumSatelliteTools.jl** provides geometry, optical channel models, and network
+simulation tools for studying satellite quantum communication links. It builds on
+[SatelliteToolbox.jl](https://github.com/JuliaSpace/SatelliteToolbox.jl) for orbital
+propagation and coordinate transformations.
+
+## Features
+
+- Coordinate conversions, Earth obstruction checks, and solar illumination.
+- Ground-station generation and synthetic satellite constellations.
+- Free-space optical loss estimates and time-stepped network evaluation.
+
+See the [documentation](https://abpw.github.io/QuantumSatelliteTools.jl/dev/)
+for usage guides and API details.
+
+## Installation
+
+Julia 1.12 or later is required. Install the package from its repository:
+
+```julia
+using Pkg
+Pkg.add(url="https://github.com/abpw/QuantumSatelliteTools.jl")
+```
+
+## Quick start
+
+See [scripts/demo.jl](scripts/demo.jl) for a comparison of two synthetic
+constellations using coverage and link-transmission metrics.
+
+Optional map plotting uses PyPlot; see the [plotting setup](docs/src/index.md#optional-plotting).
