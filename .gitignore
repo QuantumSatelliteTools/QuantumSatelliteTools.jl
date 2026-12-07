@@ -1,8 +1,7 @@
-/Manifest*.toml
+Manifest*.toml
 /docs/Manifest*.toml
 /docs/build/
-/databases/satcat.csv
-/databases/starlink.tle
-.vscode
-.JuliaFormatter.toml
-AGENTS.md
+/experiments/data/
+/experiments/plots/
+/experiments/_research/
+/.CondaPkg/
