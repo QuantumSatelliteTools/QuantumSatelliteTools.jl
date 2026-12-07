@@ -1,28 +1,24 @@
 """
     QuantumSatelliteTools
 
-Satellite quantum-link tools organized into public submodules for geometry,
-station and satellite generation, channels, losses, and simulation. Import the
-needed functions from those namespaces. Plotting is enabled separately by loading
-PyPlot; geographic datasets are loaded only when needed.
+Geometry, optical channels, satellite/station generation, and network simulation.
+Import functions from their owning submodules. Plotting is an optional PyPlot/PyCall
+extension; geographic datasets load on first use.
 """
 module QuantumSatelliteTools
 
-export Constants, Types, Helpers
-export AstronomyGeometry, FreespaceChannels
-export GenerateGroundStations, GenerateSatellites
-export LossCalculation, Simulator, VisualizeMap
+export AstronomyGeometry, FreespaceChannels, LossCalculation
+export GroundStations, SatelliteCatalog, Satellites
+export Network, Simulator
 
-include("GeographicData.jl")
-include("Constants.jl")
-include("Types/Types.jl")
-include("Helpers.jl")
-include("AstronomyGeometry.jl")
-include("FreespaceChannels.jl")
-include("GenerateGroundStations/GenerateGroundStations.jl")
-include("GenerateSatellites.jl")
-include("LossCalculation.jl")
-include("Simulator.jl")
-include("VisualizeMap.jl")
+include("Physics/AstronomyGeometry/AstronomyGeometry.jl")
+include("Physics/FreespaceChannels.jl")
+include("Physics/LossCalculation.jl")
+include("Inputs/GroundStations/GeographicData.jl")
+include("Inputs/GroundStations/GroundStations.jl")
+include("Inputs/Satellites/SatelliteCatalog.jl")
+include("Inputs/Satellites/Satellites.jl")
+include("Network/Network.jl")
+include("Network/Simulator.jl")
 
 end
