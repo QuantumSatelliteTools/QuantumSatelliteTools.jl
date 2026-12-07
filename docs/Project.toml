@@ -1,3 +1,6 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 QuantumSatelliteTools = "d86fc70c-de9e-43b7-b4e7-3a87415113cf"
+
+[sources]
+QuantumSatelliteTools = {path = ".."}

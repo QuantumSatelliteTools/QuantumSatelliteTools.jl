@@ -1,16 +1,14 @@
-using Documenter: DocMeta, deploydocs, makedocs
+using Documenter: Documenter, DocMeta, deploydocs, makedocs
 
 using QuantumSatelliteTools
 
 DocMeta.setdocmeta!(
-    QuantumSatelliteTools,
-    :DocTestSetup,
-    :(using QuantumSatelliteTools);
-    recursive=true
+    QuantumSatelliteTools, :DocTestSetup, :(using QuantumSatelliteTools); recursive=true
 )
 
 makedocs(;
     modules=[QuantumSatelliteTools],
+    checkdocs=:exports,
     authors="Albert Williams <albertbpwilliams@gmail.com> and contributors",
     sitename="QuantumSatelliteTools.jl",
     format=Documenter.HTML(;
@@ -20,10 +18,21 @@ makedocs(;
     ),
     pages=[
         "Home" => "index.md",
+        "Physics" => [
+            "Geometry" => "Physics/AstronomyGeometry.md",
+            "Channels" => "Physics/FreespaceChannels.md",
+            "Losses" => "Physics/LossCalculation.md",
+        ],
+        "Inputs" => [
+            "Ground stations" => "Inputs/GroundStations.md",
+            "Satellites" => "Inputs/Satellites.md",
+            "Satellite catalog" => "Inputs/SatelliteCatalog.md",
+        ],
+        "Network" => [
+            "Nodes and links" => "Network/Network.md",
+            "Simulation" => "Network/Simulator.md",
+        ],
     ],
 )
 
-deploydocs(;
-    repo="github.com/abpw/QuantumSatelliteTools.jl",
-    devbranch="main",
-)
+deploydocs(; repo="github.com/abpw/QuantumSatelliteTools.jl", devbranch="main")

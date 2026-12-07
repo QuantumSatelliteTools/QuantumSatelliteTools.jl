@@ -4,62 +4,61 @@ CurrentModule = QuantumSatelliteTools
 
 # QuantumSatelliteTools
 
-**QuantumSatelliteTools.jl** is a Julia package for modeling and simulating quantum communication scenarios involving satellites. It provides geometric, orbital, and optical loss tools for analyzing quantum link performance, visibility, and channel quality between satellite and ground nodes.
+```@docs
+QuantumSatelliteTools
+```
 
-It makes heavy usage of [SatelliteToolbox.jl](https://github.com/JuliaSpace/SatelliteToolbox.jl), and familiarity with that package is necessary for most usage (i.e. for creating satellite propagator objects).
+## Installation
 
-## Features
+Requires Julia 1.12 or later.
 
-- Ground station and satellite geometry utilities (ECEF/ECI conversions, ellipsoid intersections)
-- Optical line-of-sight calculations including atmospheric loss modeling
-- Satellite visibility, and sun interference tracking
-
-## Getting Started
-
-With Julia 1.12 or later, install the package from its repository:
 ```julia
 using Pkg
 Pkg.add(url="https://github.com/abpw/QuantumSatelliteTools.jl")
 ```
 
-**QuantumSatelliteTools.jl** contains several namespaces that each provide their own functionality. See their documentation linked below on use.
+## Usage
 
-## Coordinate conventions
+Import functions from the module that provides them:
 
-Geodetic latitude and longitude are in radians; ellipsoidal height and Cartesian
-coordinates are in metres. The conversion functions in `AstronomyGeometry` are
-package-owned wrappers around SatelliteToolboxTransformations. When using both
-packages, import the desired functions explicitly or qualify their names.
+```julia
+using QuantumSatelliteTools.GroundStations: generate_equispaced_gses
+using QuantumSatelliteTools.AstronomyGeometry: gs_gs_distance
 
-ECI conversions, satellite distances, and geometry-based channel construction
-require an explicit `time` keyword as a Julian date or `DateTime`, including when
-supplying a state vector or propagator. ECI conversions assume TEME input and
-produce PEF coordinates; see the function docstrings for details.
+stations = generate_equispaced_gses(9)
+distance_m = gs_gs_distance(stations[1], stations[2])
+```
+
+| Module | Purpose |
+| --- | --- |
+| [AstronomyGeometry](Physics/AstronomyGeometry.md) | Coordinates, distances, Earth obstruction, and illumination |
+| [FreespaceChannels](Physics/FreespaceChannels.md) | Optical channels from endpoint geometry |
+| [LossCalculation](Physics/LossCalculation.md) | Optical losses and probability conversions |
+| [GroundStations](Inputs/GroundStations.md) | Station generation and land lookup |
+| [Satellites](Inputs/Satellites.md) | Synthetic constellations and active satellites |
+| [SatelliteCatalog](Inputs/SatelliteCatalog.md) | CelesTrak queries, caching, and saved TLEs |
+| [Network](Network/Network.md) | Nodes and links |
+| [Simulator](Network/Simulator.md) | Time-stepped network evaluation |
+
+Geographic angles use radians and distances use metres unless explicitly named
+otherwise. Time-dependent geometry requires a Julian date or `DateTime`.
+Functions ending in `!` mutate their arguments; geometry-based channel
+constructors also advance supplied propagators. Names beginning with `_` are internal.
+
+See `scripts/demo.jl` for a complete constellation comparison.
 
 ## Optional plotting
 
-Install PyPlot in your environment and load it to enable `VisualizeMap`:
+Install `PyPlot` and `PyCall`, with Matplotlib in PyCall's Python environment:
 
 ```julia
 using Pkg
-Pkg.add("PyPlot")
+Pkg.add(["PyPlot", "PyCall"])
+
+using QuantumSatelliteTools, PyPlot, PyCall
+plotting = Base.get_extension(QuantumSatelliteTools, :QuantumSatelliteToolsPyPlotExt)
+plotting.plot_gses([(0.0, 0.0)])
 ```
 
-```julia
-using QuantumSatelliteTools
-using PyPlot
-using QuantumSatelliteTools.VisualizeMap: plot_gses
-
-plot_gses([(0.0, 0.0)])
-```
-
-Selection maps additionally require Cartopy in PyCall's Python environment.
-Core calculations do not load Python or plotting libraries. Land-sea masks are
-loaded and cached when first needed by land classification or map plotting.
-
-## Index
-
-```@index
-Pages   = ["AstronomyGeometry.md", "GenerateGroundStations.md", "GenerateSatellites.md", "FreespaceChannels.md", "LossCalculation.md"]
-Modules = []
-```
+`plot_gs_selections` additionally requires Cartopy. Core calculations do not
+require Python. Geographic data may download on first use.
