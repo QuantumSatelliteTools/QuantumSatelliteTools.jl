@@ -9,15 +9,22 @@ QuantumSatelliteTools.AstronomyGeometry
 ```
 
 ```julia
-using QuantumSatelliteTools.AstronomyGeometry: geodetic_to_ecef, ecef_to_geodetic
+using QuantumSatelliteTools.AstronomyGeometry
 
-position_m = geodetic_to_ecef((deg2rad(42), deg2rad(-72), 100))
-latitude, longitude, height_m = ecef_to_geodetic(position_m)
+station = GS(deg2rad(42), deg2rad(-72), 100)
+position_m = geodetic_to_ecef(station)
+latitude_rad, longitude_rad, height_m = ecef_to_geodetic(position_m)
 ```
 
-`geodetic_to_ecef`, `ecef_to_geodetic`, and the `Time` alias are public but not
-exported, because SatelliteToolbox and `Dates` export the same names. Import them
-explicitly, as above, or qualify them with the module name.
+A ground station is a `GS`: latitude and longitude in radians and ellipsoidal
+height in meters, zero by default. Functions that take a station also accept a
+`(latitude, longitude[, height])` tuple or static vector and convert it with `GS`.
+
+`geodetic_to_ecef` and `ecef_to_geodetic` are SatelliteToolbox's functions,
+re-exported here. This package adds the `GS` method of `geodetic_to_ecef`, so both
+names stay usable when SatelliteToolbox is loaded as well. SatelliteToolbox's own
+methods take three numbers or a vector and do not check for nonfinite values.
+The `Time` alias is public but not exported, because `Dates` exports the same name.
 
 Geodetic angles are radians; Cartesian coordinates and ellipsoidal heights are
 meters. Finite angles are used without normalization. ECI conversions assume TEME

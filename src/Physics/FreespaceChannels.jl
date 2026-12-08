@@ -11,16 +11,14 @@ export Conditions, clear, fog, rain, snow
 using LinearAlgebra: norm
 using SatelliteAnalysis: is_ground_facility_visible
 using SatelliteToolboxPropagators: OrbitPropagatorSgp4
-using SatelliteToolboxTransformations: ecef_to_ned
+using SatelliteToolboxTransformations: ecef_to_geodetic, ecef_to_ned, geodetic_to_ecef
 
 using ..AstronomyGeometry:
     GS,
-    validate_coordinates,
+    InputGS,
     Time,
     LightCondition,
     umbra,
-    geodetic_to_ecef,
-    ecef_to_geodetic,
     eci_to_ecef,
     light_at_point,
     _to_JD,
@@ -52,19 +50,19 @@ end
                      min_altitude_m=0, transmitter_diameter_m=0.6,
                      receiver_diameter_m=0.6, wavelength_nm=1550,
                      conditions=clear, light_condition=umbra)
-    FreespaceChannel(sat::OrbitPropagatorSgp4, gs::GS;
+    FreespaceChannel(sat::OrbitPropagatorSgp4, gs::Union{GS,InputGS};
                      transmitter_diameter_m=0.6, receiver_diameter_m=0.6,
                      wavelength_nm=1550, time, conditions=clear,
                      min_angle=deg2rad(20))
-    FreespaceChannel(gs::GS, sat::OrbitPropagatorSgp4; kwargs...)
+    FreespaceChannel(gs::Union{GS,InputGS}, sat::OrbitPropagatorSgp4; kwargs...)
     FreespaceChannel(sat1::OrbitPropagatorSgp4, sat2::OrbitPropagatorSgp4;
                      transmitter_diameter_m=0.6, receiver_diameter_m=0.6,
                      wavelength_nm=1550, time, conditions=clear)
 
 Construct a channel from distance [m] and elevation [rad], or from propagated
-satellite geometry at finite `time` (Julian date [days] or `DateTime`). Stations
-use `Float64` `(latitude, longitude[, height])` tuples/static vectors, with angles
-[rad] and ellipsoidal height [m], defaulting to zero.
+satellite geometry at finite `time` (Julian date [days] or `DateTime`). A station
+is a [`GS`](@ref) or an [`InputGS`](@ref) `(latitude, longitude[, height])`, with
+angles [rad] and ellipsoidal height [m], defaulting to zero.
 
 Geometry-based forms mutate supplied propagators. Return `nothing` when visibility
 or Earth obstruction prevents a link. The first endpoint transmits; the second
@@ -152,7 +150,7 @@ end
 
 function FreespaceChannel(
     sat::OrbitPropagatorSgp4,
-    gs::GS;
+    gs::Union{GS,InputGS};
     transmitter_diameter_m::Real=0.6,
     receiver_diameter_m::Real=0.6,
     wavelength_nm::Real=1550,
@@ -160,25 +158,28 @@ function FreespaceChannel(
     conditions::Conditions=clear,
     min_angle::Real=deg2rad(20),
 )
-    validate_coordinates(gs)
+    gs = GS(gs)
     if !isfinite(min_angle)
         throw(ArgumentError("min_angle must be finite, got $min_angle"))
     end
-    gs_height = length(gs) > 2 ? gs[3] : 0
 
     time = _to_JD(time)
     sat_sv = _propagate_to!(sat, time)
     sat_pos = eci_to_ecef(sat_sv; time=time)
 
-    if !is_ground_facility_visible(sat_pos, gs[1], gs[2], gs_height, min_angle)
+    if !is_ground_facility_visible(
+        sat_pos, gs.latitude_rad, gs.longitude_rad, gs.height_m, min_angle
+    )
         return nothing
     end
 
     # NED points downward, so elevation uses the negative down component.
-    n, e, d = ecef_to_ned(sat_pos, gs[1], gs[2], gs_height; translate=true)
+    n, e, d = ecef_to_ned(
+        sat_pos, gs.latitude_rad, gs.longitude_rad, gs.height_m; translate=true
+    )
     elevation_angle_rad = atan(-d, √(n^2 + e^2))
 
-    min_altitude_m = min(gs_height, ecef_to_geodetic(sat_pos)[3])
+    min_altitude_m = min(gs.height_m, ecef_to_geodetic(sat_pos)[3])
     distance_m = norm(geodetic_to_ecef(gs) .- sat_pos)
 
     light_condition = light_at_point(sat_sv.r, time)
@@ -196,7 +197,7 @@ function FreespaceChannel(
 end
 
 function FreespaceChannel(
-    gs::GS,
+    gs::Union{GS,InputGS},
     sat::OrbitPropagatorSgp4;
     transmitter_diameter_m::Real=0.6,
     receiver_diameter_m::Real=0.6,

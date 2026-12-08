@@ -10,7 +10,6 @@ using SatelliteToolboxBase: OrbitStateVector
 
 using QuantumSatelliteTools
 using QuantumSatelliteTools.AstronomyGeometry
-using QuantumSatelliteTools.AstronomyGeometry: ecef_to_geodetic
 using QuantumSatelliteTools.Network
 using QuantumSatelliteTools.Satellites: Propagator
 using QuantumSatelliteTools.FreespaceChannels: Conditions, clear, fog, rain, snow
@@ -242,6 +241,11 @@ using QuantumSatelliteTools.FreespaceChannels
         elevated = FreespaceChannel(sat, (latitude, longitude, 1200.0); time)
         @test elevated isa FreespaceChannel
         @test elevated.min_altitude_m == 1200
+        # A `GS` and the tuple it was built from give the same channel.
+        @test FreespaceChannel(sat, GS(station); time) ==
+            FreespaceChannel(sat, station; time)
+        @test FreespaceChannel(GS(station), sat; time) ==
+            FreespaceChannel(station, sat; time)
 
         @test channel.transmitter_diameter_m == 0.5
         @test channel.receiver_diameter_m == 0.8

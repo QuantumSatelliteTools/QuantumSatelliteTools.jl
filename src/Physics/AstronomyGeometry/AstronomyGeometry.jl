@@ -11,14 +11,15 @@ export SEMIMAJOR_RADIUS, SEMIMINOR_RADIUS, SECONDS_PER_DAY, AU_M
 export LightCondition, umbra, penumbra, sunlight
 export validate_coordinates
 export ellipsoid_line_intersection
-export eci_to_ecef, eci_to_geodetic
+# `geodetic_to_ecef` and `ecef_to_geodetic` are SatelliteToolbox's functions, re-exported
+# here; this module adds the `GS` method of `geodetic_to_ecef`.
+export geodetic_to_ecef, ecef_to_geodetic, eci_to_ecef, eci_to_geodetic
 export eci_to_ecef!, eci_to_geodetic!
 export gs_gs_distance, sat_sat_distance, sat_sat_distance!
 export sun_position, light_at_point
 
-# Public but not exported: these names would clash with `Dates.Time` and with the
-# SatelliteToolbox functions of the same names. Import them explicitly or qualify them.
-public Time, geodetic_to_ecef, ecef_to_geodetic
+# Public but not exported, because the name would clash with `Dates.Time`.
+public Time
 
 using Dates: DateTime, datetime2julian
 using LinearAlgebra: norm
@@ -29,7 +30,12 @@ using SatelliteToolboxBase: JD_J2000, WGS84_ELLIPSOID, Ellipsoid, OrbitStateVect
 using SatelliteToolboxPropagators: Propagators, OrbitPropagatorSgp4
 using SatelliteToolboxTle: TLE
 using SatelliteToolboxTransformations:
-    SatelliteToolboxTransformations, PEF, TEME, sv_eci_to_ecef
+    SatelliteToolboxTransformations,
+    PEF,
+    TEME,
+    ecef_to_geodetic,
+    geodetic_to_ecef,
+    sv_eci_to_ecef
 
 """
     SEMIMAJOR_RADIUS

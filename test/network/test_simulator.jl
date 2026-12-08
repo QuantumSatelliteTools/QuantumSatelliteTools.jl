@@ -7,7 +7,6 @@ using SatelliteToolboxTle: read_tle
 using SatelliteToolboxPropagators: Propagators
 using QuantumSatelliteTools
 using QuantumSatelliteTools.AstronomyGeometry
-using QuantumSatelliteTools.AstronomyGeometry: geodetic_to_ecef, ecef_to_geodetic
 using QuantumSatelliteTools.Network
 using QuantumSatelliteTools.Satellites: Propagator
 using QuantumSatelliteTools.FreespaceChannels: Conditions, clear, fog, rain, snow
@@ -148,7 +147,7 @@ end
                 reference, (time - reference.sgp4d.epoch) * 86400, OrbitStateVector
             )
             position = eci_to_ecef(state; time=time)
-            expected = sqrt(sum(abs2, position .- geodetic_to_ecef(station)))
+            expected = sqrt(sum(abs2, position .- geodetic_to_ecef(GS(station))))
             @test distance ≈ expected atol = 1e-6
         end
     end

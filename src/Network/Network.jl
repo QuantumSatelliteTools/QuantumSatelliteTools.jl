@@ -9,7 +9,7 @@ export NodeTypes, satellite, ground_station, NodeLabel, Node, Link
 export is_satellite, is_ground_station
 
 using ..Satellites: Propagator
-using ..AstronomyGeometry: GS
+using ..AstronomyGeometry: GS, InputGS
 using ..FreespaceChannels: AbstractChannel
 
 """
@@ -51,11 +51,13 @@ _next_node_id = _make_id_counter()
 _next_link_id = _make_id_counter()
 
 """
-    Node(obj::Union{Propagator,GS}, weight::Real, label::NodeLabel)
+    Node(obj::Union{Propagator,GS,InputGS}, weight::Real, label::NodeLabel)
 
 Construct a node with a process-local `id`, payload `obj`, `Float64` `weight`, and
-`label`. Retain payload and label without copying. Throw `ArgumentError` if the
-label role does not match the satellite/station payload.
+`label`. A station payload is stored as a [`GS`](@ref); an [`InputGS`](@ref) tuple
+or static vector is converted with `GS(obj)`. Retain propagator and label without
+copying. Throw `ArgumentError` if the label role does not match the
+satellite/station payload, or for nonfinite station coordinates.
 
 IDs are independent of link IDs and do not provide cross-session identity.
 Distinct constructions remain distinct under tag/propagator mutation.
@@ -68,7 +70,8 @@ struct Node
     weight::Float64
     label::NodeLabel
 
-    function Node(obj::Union{Propagator,GS}, weight::Real, label::NodeLabel)
+    function Node(obj::Union{Propagator,GS,InputGS}, weight::Real, label::NodeLabel)
+        obj = obj isa Propagator ? obj : GS(obj)
         if (obj isa Propagator) != (label.type == satellite)
             throw(
                 ArgumentError(

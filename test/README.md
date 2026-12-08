@@ -41,7 +41,7 @@ Simulation tests cover explicit epochs, sample boundaries, callable predicates a
 metrics, optional progress, and repeat runs. Network tests check role validation,
 shared state, and identity/hash stability under mutation.
 
-Station tests check retained ordering/types, exact duplicates, count/limit edge
+Station tests check retained ordering/heights, exact duplicates, count/limit edge
 cases, partial results, RNG independence, and grid callback validation.
 
 ## Coverage

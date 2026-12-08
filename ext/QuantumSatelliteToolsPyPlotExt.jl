@@ -9,6 +9,7 @@ module QuantumSatelliteToolsPyPlotExt
 
 export plot_gses, plot_gs_selections
 
+using QuantumSatelliteTools.AstronomyGeometry: GS
 using QuantumSatelliteTools.GeographicData: LandSeaMask, land_sea_mask
 using PyCall: pyimport
 using PyPlot: gca, pcolormesh, plt, scatter
@@ -18,15 +19,16 @@ const PLOT_LAND_SEA_MASK = LandSeaMask('c', 5)
 """
     plot_gses(gses::Vector)
 
-Plot station `(latitude, longitude[, height])` tuples/vectors over a cached coarse
-land mask on the current Matplotlib axes. Input angles use [rad]; axes use [deg].
+Plot stations, each a `GS` or a `(latitude, longitude[, height])` tuple/static
+vector, over a cached coarse land mask on the current Matplotlib axes. Input angles
+use [rad]; axes use [deg].
 Ignore height and return the aspect-setting result without calling `show`.
 
 See also [`plot_gs_selections`](@ref).
 """
 function plot_gses(gses::Vector)
-    latitudes_deg = [gs[1] / π * 180 for gs in gses]
-    longitudes_deg = [gs[2] / π * 180 for gs in gses]
+    latitudes_deg = [GS(gs).latitude_rad / π * 180 for gs in gses]
+    longitudes_deg = [GS(gs).longitude_rad / π * 180 for gs in gses]
     mask = land_sea_mask(PLOT_LAND_SEA_MASK)
     pcolormesh(mask[1], mask[2], mask[3]')
     scatter(longitudes_deg, latitudes_deg; marker="v", color="pink")
@@ -38,8 +40,9 @@ end
                        selected_gs_importances::Dict)
 
 Display a Cartopy Plate Carrée map and return Matplotlib's `show` result.
-`spacing` [km] appears in the title. `pop_ctr_gses` contains `(coordinates, weight)`;
-`selected_gs_importances` maps coordinates to weights. Latitude/longitude use [rad].
+`spacing` [km] appears in the title. `pop_ctr_gses` contains `(station, weight)`;
+`selected_gs_importances` maps stations to weights. Stations are `GS` values or
+tuples/static vectors, with latitude/longitude [rad].
 
 Both groups must be nonempty with nonconstant weights; normalize marker areas
 independently. Cartopy must be available in PyCall's Python environment; map
@@ -60,8 +63,8 @@ function plot_gs_selections(
     axes.add_feature(cartopy_features.BORDERS; linewidth=0.5)
     axes.stock_img()
 
-    latitudes_deg = [gs[1][1] / π * 180 for gs in pop_ctr_gses]
-    longitudes_deg = [gs[1][2] / π * 180 for gs in pop_ctr_gses]
+    latitudes_deg = [GS(gs[1]).latitude_rad / π * 180 for gs in pop_ctr_gses]
+    longitudes_deg = [GS(gs[1]).longitude_rad / π * 180 for gs in pop_ctr_gses]
     weights = [gs[2] for gs in pop_ctr_gses]
 
     max_weight = maximum(weights)
@@ -82,8 +85,9 @@ function plot_gs_selections(
         zorder=5,
     )
 
-    selected_latitudes_deg = [gs[1] / π * 180 for gs in keys(selected_gs_importances)]
-    selected_longitudes_deg = [gs[2] / π * 180 for gs in keys(selected_gs_importances)]
+    selected_gses = [GS(gs) for gs in keys(selected_gs_importances)]
+    selected_latitudes_deg = [gs.latitude_rad / π * 180 for gs in selected_gses]
+    selected_longitudes_deg = [gs.longitude_rad / π * 180 for gs in selected_gses]
     selected_importances = collect(values(selected_gs_importances))
 
     max_importance = maximum(selected_importances)
