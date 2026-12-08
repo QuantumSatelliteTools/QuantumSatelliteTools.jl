@@ -20,8 +20,8 @@ Geometry-based construction advances supplied propagators and returns `nothing`
 when visibility or Earth obstruction prevents a link. The first endpoint transmits;
 the second receives. Reversing endpoints does not swap optical keyword values.
 
-Distances and telescope diameters use metres, elevation uses radians, and
-wavelength uses nanometres. Numeric fields are stored as Float64; diameters and
+Distances and telescope diameters use meters, elevation uses radians, and
+wavelength uses nanometers. Numeric fields are stored as Float64; diameters and
 wavelength must be positive. The atmospheric height parameter is the lower
 endpoint height, not the minimum height along the segment.
 

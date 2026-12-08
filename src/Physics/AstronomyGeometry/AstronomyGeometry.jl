@@ -6,15 +6,19 @@ illumination.
 """
 module AstronomyGeometry
 
-export InputGS, GS, Point3D, Time
+export InputGS, GS, Point3D
 export SEMIMAJOR_RADIUS, SEMIMINOR_RADIUS, SECONDS_PER_DAY, AU_M
 export LightCondition, umbra, penumbra, sunlight
 export validate_coordinates
 export ellipsoid_line_intersection
-export geodetic_to_ecef, ecef_to_geodetic, eci_to_ecef, eci_to_geodetic
+export eci_to_ecef, eci_to_geodetic
 export eci_to_ecef!, eci_to_geodetic!
 export gs_gs_distance, sat_sat_distance, sat_sat_distance!
 export sun_position, light_at_point
+
+# Public but not exported: these names would clash with `Dates.Time` and with the
+# SatelliteToolbox functions of the same names. Import them explicitly or qualify them.
+public Time, geodetic_to_ecef, ecef_to_geodetic
 
 using Dates: DateTime, datetime2julian
 using LinearAlgebra: norm

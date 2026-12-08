@@ -20,7 +20,7 @@ satellites = generate_regular_array(;
 ```
 
 Use `generate_regular_array_TLEs` for orbital elements instead of propagators.
-Altitude is nonnegative integer kilometres; inclination is in `[0, π]` radians.
+Altitude is nonnegative integer kilometers; inclination is in `[0, π]` radians.
 Elements use epoch 2025-01-01. Nonpositive counts produce empty arrays. Frozen
 orbits may download a gravity model unless `gravity_model` is supplied.
 

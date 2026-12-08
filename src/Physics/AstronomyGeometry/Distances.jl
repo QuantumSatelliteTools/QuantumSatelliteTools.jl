@@ -41,7 +41,8 @@ function gs_gs_distance(gs1::InputGS, gs2::InputGS)
     lat1, lon1 = gs1[1:2]
     lat2, lon2 = gs2[1:2]
     haversine = (1 - cos(lat2 - lat1) + cos(lat1) * cos(lat2) * (1 - cos(lon2 - lon1))) / 2
-    central_angle_rad = acos(1 - haversine * 2)
+    # Rounding can leave the cosine just outside [-1, 1] for antipodal stations.
+    central_angle_rad = acos(clamp(1 - haversine * 2, -1, 1))
 
     return central_angle_rad * (SEMIMAJOR_RADIUS + SEMIMINOR_RADIUS) / 2
 end

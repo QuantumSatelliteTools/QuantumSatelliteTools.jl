@@ -18,6 +18,8 @@ using ..Network: Node, Link, is_satellite, is_ground_station
 Return the first `Link` whose pair predicate accepts the endpoints and whose
 channel is visible, or `nothing` if none succeeds. Preserve endpoint order.
 Predicates `(node1, node2)` must return `Bool`; otherwise throw `ArgumentError`.
+No channel model connects two ground stations, so a predicate that accepts such a
+pair also throws `ArgumentError`.
 Forward keywords to `FreespaceChannel`, which may mutate satellite propagators.
 Callback exceptions propagate.
 """
@@ -30,6 +32,15 @@ function create_link!(node1::Node, node2::Node, pairwise_fns::AbstractVector; kw
             )
         end
         if accepted
+            if is_ground_station(node1) && is_ground_station(node2)
+                throw(
+                    ArgumentError(
+                        "pair predicates must reject two ground stations, but one " *
+                        "accepted nodes $(node1.id) and $(node2.id); no channel model " *
+                        "connects ground stations",
+                    ),
+                )
+            end
             channel = FreespaceChannel(node1.obj, node2.obj; kwargs...)
             if !isnothing(channel)
                 return Link(node1, node2, channel)
@@ -64,13 +75,14 @@ function intersat_pairwise_fn(node1::Node, node2::Node)
 end
 
 """
-    default_evaluation_fn(links::Vector{Link})
+    default_evaluation_fn(links::AbstractVector{<:Link})
 
 Sum the individual link transmissivities `1 - total_loss_prob(link.channel)`.
 Return `0.0` for an empty vector. This metric does not perform network routing
-or combine links into end-to-end paths.
+or combine links into end-to-end paths. Accept any vector of links, including a
+concretely typed one such as `Vector{Link{FreespaceChannel}}`.
 """
-function default_evaluation_fn(links::Vector{Link})
+function default_evaluation_fn(links::AbstractVector{<:Link})
     if isempty(links)
         return 0.0
     end
@@ -130,15 +142,15 @@ Return `Vector{Any}` containing one `evaluation_fn(links)` result per sample at
 `0:step_s:duration_s` [s], starting from Julian date `epoch` [days]. Zero duration
 produces one sample; the final duration is included only at a step multiple.
 
-Predicates `(node1, node2)` in `pairwise_fns` must return `Bool`; pair order follows
-the node vector.
+Predicates `(node1, node2)` in `pairwise_fns` must return `Bool` and must reject
+pairs of ground stations; pair order follows the node vector.
 `evaluation_fn` accepts any result type; its default sums link transmissivities.
 Telescope diameters use [m]; wavelength uses [nm]. `progress=true` prints samples.
 
 Mutate satellite propagators and allocate link IDs. Use fresh propagators for
 independent runs. Throw `ArgumentError` for nonfinite parameters, negative duration,
-nonpositive step/epoch/diameters/wavelength, or invalid callbacks. Callback
-exceptions propagate.
+nonpositive step/epoch/diameters/wavelength, invalid callbacks, or a predicate that
+accepts two ground stations. Callback exceptions propagate.
 """
 function simulate!(
     nodes::Vector{Node},

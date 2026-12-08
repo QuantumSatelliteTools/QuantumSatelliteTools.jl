@@ -9,7 +9,7 @@ module SatelliteCatalog
 
 export CelesTrakCache, refresh_satcat, get_satellite_TLEs, save_TLEs
 
-using Downloads: download
+using Downloads: RequestError, request
 using SHA: sha256
 
 using CSV: File
@@ -75,7 +75,7 @@ no-data response; rejected queries, empty responses, and invalid records raise
 `ArgumentError`.
 """
 function _parse_celestrak_tles(response)
-    if strip(response) == "No GP data found"
+    if strip(response) == NO_GP_DATA_RESPONSE
         return TLE[]
     end
     if occursin("Invalid query", response)
@@ -92,8 +92,9 @@ end
     refresh_satcat(; cache=CelesTrakCache())
 
 Return the cached SATCAT path, downloading it when absent or its directory
-revision changes. Directory checks occur at most hourly. Errors propagate without
-retries; failed checks/downloads are not attempted again within their interval.
+revision changes. Directory checks occur at most hourly. Failed checks/downloads
+are not retried or attempted again within their interval; meanwhile, warn and
+return the previous SATCAT, or throw when none exists.
 Transport and time are configured on `cache`.
 """
 function refresh_satcat(; cache=CelesTrakCache())
@@ -118,7 +119,8 @@ end
 
 # Return the cache key and query parameter for a validated selector.
 function _satellite_query(group::AbstractString)
-    if !occursin(r"^[A-Za-z0-9_-]+$", group)
+    # `\z` matches only at the end of the string; `$` would also accept a final newline.
+    if !occursin(r"\A[A-Za-z0-9_-]+\z", group)
         throw(ArgumentError("group must be a CelesTrak group identifier"))
     end
     return lowercase(group), "GROUP=$group"
@@ -138,8 +140,9 @@ Return `Vector{TLE}` in response order for a group string or NORAD ID in `1:9999
 empty when no GP data exists. Do not filter SATCAT status.
 
 Reuse cached responses; directory checks are shared hourly and downloads occur
-at most every two hours per query. Failures propagate without retries or stale-data
-fallback; previous snapshots remain exportable. TLEs do not support six-digit IDs.
+at most every two hours per query. Failures are not retried. When a refresh fails
+or is not yet permitted again, warn and return the previous snapshot, which may be
+out of date; throw only when none exists. TLEs do not support six-digit IDs.
 """
 function get_satellite_TLEs(cache::CelesTrakCache, selector::Union{Integer,AbstractString})
     key, query = _satellite_query(selector)
@@ -190,7 +193,7 @@ function get_satellite_TLEs(path::AbstractString)
     text = read(path, String)
     if isfile(path * ".json")
         metadata = JSON.parsefile(path * ".json")
-        if get(metadata, "sha256", nothing) != bytes2hex(sha256(text))
+        if get(metadata, "sha256", nothing) != _sha256_hex(text)
             throw(ArgumentError("snapshot SHA-256 does not match its provenance sidecar"))
         end
     end
@@ -229,7 +232,7 @@ function save_TLEs(
     end
     raw_text = read(path, String)
     provenance = _cache_metadata(path * ".json")
-    source_hash = bytes2hex(sha256(raw_text))
+    source_hash = _sha256_hex(raw_text)
     if haskey(provenance, "sha256") && provenance["sha256"] != source_hash
         throw(ArgumentError("cached response SHA-256 does not match its provenance"))
     end
@@ -238,13 +241,15 @@ function save_TLEs(
     if !isempty(text)
         text *= "\n"
     end
-    provenance = Dict(
+    # Without `Any`, a snapshot with no provenance yields a `Dict{String,Nothing}`
+    # that cannot hold the hashes and epochs assigned below.
+    provenance = Dict{String,Any}(
         name => get(provenance, name, nothing) for name in
         ("source_url", "retrieved_at_unix_s", "format", "sha256", "element_epochs_jd")
     )
     # Serialization may change text, so retain both source and exported hashes.
     provenance["source_sha256"] = source_hash
-    provenance["sha256"] = bytes2hex(sha256(text))
+    provenance["sha256"] = _sha256_hex(text)
     provenance["format"] = "TLE"
     provenance["element_epochs_jd"] = [tle_epoch(tle) for tle in tles]
     _replace_cache_file(file_path, text)

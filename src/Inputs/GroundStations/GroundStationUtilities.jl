@@ -29,7 +29,7 @@ function _validate_limit(name, value)
     return nothing
 end
 
-# Inputs are validated; min_distance is in kilometres, coordinates in radians/metres.
+# Inputs are validated; min_distance is in kilometers, coordinates in radians/meters.
 function _outside_min_distance(coords, stations, min_distance)
     if min_distance == 0
         return true

@@ -14,6 +14,7 @@ using SatelliteToolboxTransformations: SatelliteToolboxTransformations
 
 using QuantumSatelliteTools
 using QuantumSatelliteTools.AstronomyGeometry
+using QuantumSatelliteTools.AstronomyGeometry: geodetic_to_ecef, ecef_to_geodetic
 using QuantumSatelliteTools.Network
 using QuantumSatelliteTools.Satellites: Propagator
 using QuantumSatelliteTools.FreespaceChannels: Conditions, clear, fog, rain, snow
@@ -762,6 +763,16 @@ end
             dist = gs_gs_distance(gs1, gs2)
             expected_dist = π * SEMIMAJOR_RADIUS
             @test isapprox(dist, expected_dist; rtol=0.01)
+        end
+
+        @testset "antipode off the equator" begin
+            # For this pair, rounding puts the cosine of the central angle below -1.
+            gs1 = (deg2rad(-12), deg2rad(-180))
+            gs2 = (deg2rad(12), deg2rad(-180) + π)
+
+            dist = gs_gs_distance(gs1, gs2)
+            mean_radius = (SEMIMAJOR_RADIUS + SEMIMINOR_RADIUS) / 2
+            @test dist ≈ π * mean_radius
         end
 
         @testset "return type" begin

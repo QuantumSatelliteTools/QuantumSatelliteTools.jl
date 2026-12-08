@@ -10,6 +10,7 @@ using SatelliteToolboxBase: OrbitStateVector
 
 using QuantumSatelliteTools
 using QuantumSatelliteTools.AstronomyGeometry
+using QuantumSatelliteTools.AstronomyGeometry: ecef_to_geodetic
 using QuantumSatelliteTools.Network
 using QuantumSatelliteTools.Satellites: Propagator
 using QuantumSatelliteTools.FreespaceChannels: Conditions, clear, fog, rain, snow
