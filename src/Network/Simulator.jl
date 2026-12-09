@@ -7,10 +7,11 @@ module Simulator
 
 export simulate!
 
-using ..AstronomyGeometry: _seconds_to_JD
+using ..AstronomyGeometry: GS, _seconds_to_JD
 using ..FreespaceChannels: FreespaceChannel
 using ..LossCalculation: total_loss_prob
-using ..Network: Node, Link, is_satellite, is_ground_station
+using ..Network: Node, Link
+using ..Satellites: Propagator
 
 """
     create_link!(node1::Node, node2::Node, pairwise_fns::AbstractVector; kwargs...)
@@ -32,16 +33,7 @@ function create_link!(node1::Node, node2::Node, pairwise_fns::AbstractVector; kw
             )
         end
         if accepted
-            if is_ground_station(node1) && is_ground_station(node2)
-                throw(
-                    ArgumentError(
-                        "pair predicates must reject two ground stations, but one " *
-                        "accepted nodes $(node1.id) and $(node2.id); no channel model " *
-                        "connects ground stations",
-                    ),
-                )
-            end
-            channel = FreespaceChannel(node1.obj, node2.obj; kwargs...)
+            channel = _node_channel(node1, node2; kwargs...)
             if !isnothing(channel)
                 return Link(node1, node2, channel)
             end
@@ -50,29 +42,43 @@ function create_link!(node1::Node, node2::Node, pairwise_fns::AbstractVector; kw
     return nothing
 end
 
+# Channel between the payloads of an accepted pair, or `nothing` if it is not visible.
+function _node_channel(node1::Node, node2::Node; kwargs...)
+    return FreespaceChannel(node1.obj, node2.obj; kwargs...)
+end
+
+# No channel model connects two ground stations.
+function _node_channel(node1::Node{GS}, node2::Node{GS}; kwargs...)
+    return throw(
+        ArgumentError(
+            "pair predicates must reject two ground stations, but one accepted nodes " *
+            "$(node1.id) and $(node2.id); no channel model connects ground stations",
+        ),
+    )
+end
+
 """
     downlink_pairwise_fn(node1::Node, node2::Node)
 
-Return whether the node labels identify one satellite and one ground station,
-in either order. The node objects are not inspected or reordered.
+Return whether the pair is one satellite and one ground station, in either order.
+The node types decide; the payloads are not inspected or reordered.
 
 See also [`intersat_pairwise_fn`](@ref).
 """
-function downlink_pairwise_fn(node1::Node, node2::Node)
-    return (is_satellite(node1) && is_ground_station(node2)) ||
-           (is_ground_station(node1) && is_satellite(node2))
-end
+downlink_pairwise_fn(::Node, ::Node) = false
+downlink_pairwise_fn(::Node{Propagator}, ::Node{GS}) = true
+downlink_pairwise_fn(::Node{GS}, ::Node{Propagator}) = true
 
 """
     intersat_pairwise_fn(node1::Node, node2::Node)
 
-Return whether both node labels identify satellites.
+Return whether both nodes are satellites. The node types decide; the payloads are
+not inspected.
 
 See also [`downlink_pairwise_fn`](@ref).
 """
-function intersat_pairwise_fn(node1::Node, node2::Node)
-    return is_satellite(node1) && is_satellite(node2)
-end
+intersat_pairwise_fn(::Node, ::Node) = false
+intersat_pairwise_fn(::Node{Propagator}, ::Node{Propagator}) = true
 
 """
     default_evaluation_fn(links::AbstractVector{<:Link})
@@ -81,17 +87,26 @@ Sum the individual link transmissivities `1 - total_loss_prob(link.channel)`.
 Return `0.0` for an empty vector. This metric does not perform network routing
 or combine links into end-to-end paths. Accept any vector of links, including a
 concretely typed one such as `Vector{Link{FreespaceChannel}}`.
+
+Each link's term is multiplied by the weights of its two nodes,
+`link.node1.weight * link.node2.weight`. With the default weight of one this is the
+plain sum of transmissivities.
 """
 function default_evaluation_fn(links::AbstractVector{<:Link})
     if isempty(links)
         return 0.0
     end
-    return sum(1 - total_loss_prob(link.channel) for link in links)
+    return sum(_weighted_transmissivity(link) for link in links)
+end
+
+# Transmissivity of one link, multiplied by the weights of its two nodes.
+function _weighted_transmissivity(link::Link)
+    return link.node1.weight * link.node2.weight * (1 - total_loss_prob(link.channel))
 end
 
 """
     simulate_step!(pairwise_fns::AbstractVector, evaluation_fn,
-                  nodes::Vector{Node}, time::Real;
+                  nodes::AbstractVector{<:Node}, time::Real;
                   transmitter_diameter_m=0.6, receiver_diameter_m=0.6,
                   wavelength_nm=1550.0)
 
@@ -105,15 +120,15 @@ and allocate link IDs. See also [`simulate!`](@ref).
 function simulate_step!(
     pairwise_fns::AbstractVector,
     evaluation_fn,
-    nodes::Vector{Node},
+    nodes::AbstractVector{<:Node},
     time::Real;
     transmitter_diameter_m::Real=0.6,
     receiver_diameter_m::Real=0.6,
     wavelength_nm::Real=1550.0,
 )
     links = Link[]
-    for i in 1:length(nodes)
-        for j in (i + 1):length(nodes)
+    for i in eachindex(nodes)
+        for j in (i + 1):lastindex(nodes)
             link = create_link!(
                 nodes[i],
                 nodes[j],
@@ -133,7 +148,7 @@ function simulate_step!(
 end
 
 """
-    simulate!(nodes::Vector{Node}, duration_s::Real, step_s::Real;
+    simulate!(nodes::AbstractVector{<:Node}, duration_s::Real, step_s::Real;
              epoch, pairwise_fns=[downlink_pairwise_fn],
              evaluation_fn=default_evaluation_fn, transmitter_diameter_m=0.6,
              receiver_diameter_m=0.6, wavelength_nm=1550.0, progress=false)
@@ -144,7 +159,8 @@ produces one sample; the final duration is included only at a step multiple.
 
 Predicates `(node1, node2)` in `pairwise_fns` must return `Bool` and must reject
 pairs of ground stations; pair order follows the node vector.
-`evaluation_fn` accepts any result type; its default sums link transmissivities.
+`evaluation_fn` accepts any result type; see [`default_evaluation_fn`](@ref) for
+the default.
 Telescope diameters use [m]; wavelength uses [nm]. `progress=true` prints samples.
 
 Mutate satellite propagators and allocate link IDs. Use fresh propagators for
@@ -153,7 +169,7 @@ nonpositive step/epoch/diameters/wavelength, invalid callbacks, or a predicate t
 accepts two ground stations. Callback exceptions propagate.
 """
 function simulate!(
-    nodes::Vector{Node},
+    nodes::AbstractVector{<:Node},
     duration_s::Real,
     step_s::Real;
     epoch::Real,

@@ -38,7 +38,7 @@ The atmospheric model remains a plane-layer approximation; horizontal and
 satellite-pair atmospheric crossings are outside its supported geometry.
 
 Simulation tests cover explicit epochs, sample boundaries, callable predicates and
-metrics, optional progress, and repeat runs. Network tests check role validation,
+metrics, optional progress, and repeat runs. Network tests check node types, weights,
 shared state, and identity/hash stability under mutation.
 
 Station tests check retained ordering/heights, exact duplicates, count/limit edge
