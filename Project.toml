@@ -1,7 +1,7 @@
 name = "QuantumSatelliteTools"
 uuid = "d86fc70c-de9e-43b7-b4e7-3a87415113cf"
-version = "1.0.0-DEV"
-authors = ["Albert Williams <albertbpwilliams@gmail.com> and contributors"]
+version = "0.1.0"
+authors = ["Albert Williams <albertbpwilliams@gmail.com> and Lucy Gavrich <gavrichlucy@gmail.com>"]
 
 [deps]
 CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"

@@ -33,3 +33,7 @@ See [scripts/demo.jl](scripts/demo.jl) for a comparison of two synthetic
 constellations using coverage and link-transmission metrics.
 
 Optional map plotting uses PyPlot; see the [plotting setup](docs/src/index.md#optional-plotting).
+
+## AI Usage
+
+All code is written by hand, or written with the help of OpenAI GPT-6.1 Sol and GPT-6.2 Sol or Anthropic Claude 5.2 Fable and reviewed carefully by hand.
