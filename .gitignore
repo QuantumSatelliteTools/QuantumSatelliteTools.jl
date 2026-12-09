@@ -4,4 +4,4 @@ Manifest*.toml
 /experiments/data/
 /experiments/plots/
 /experiments/_research/
-/.CondaPkg/
+/.vscode/

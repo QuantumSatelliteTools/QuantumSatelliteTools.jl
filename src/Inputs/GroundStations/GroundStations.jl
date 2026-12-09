@@ -55,20 +55,19 @@ const CITY_DATA_FILE = normpath(
     is_outside_min_distance(lat::Real, lon::Real, gses::Vector, min_distance::Real)
 
 Return whether `(lat, lon)` [rad], at zero height, is at least `min_distance` [km]
-from every station in `gses`; an empty list returns `true`. Existing stations may
-include ellipsoidal height [m]. Use [`gs_gs_distance`](@ref) for separation.
+from every station in `gses`; an empty list returns `true`. Existing stations are
+`GS` values or tuples/static vectors and may include ellipsoidal height [m]. Use
+[`gs_gs_distance`](@ref) for separation.
 Throw `ArgumentError` for negative/nonfinite spacing or nonfinite coordinates
 after `Float64` conversion.
 """
 function is_outside_min_distance(lat::Real, lon::Real, gses::Vector, min_distance::Real)
     _validate_nonnegative("min_distance", min_distance)
 
-    coords = _to_float64(lat, lon)
-    validate_coordinates(coords)
-
+    station = GS(lat, lon)
     gses = _normalized_stations(gses)
 
-    return _outside_min_distance(coords, gses, min_distance)
+    return _outside_min_distance(station, gses, min_distance)
 end
 
 """
@@ -76,9 +75,9 @@ end
                                     min_distance=0, verbose=false)
     generate_population_center_gses(::Val{:rows}, n::Integer; kwargs...)
 
-Select up to `n` new cities in catalog order. Return `Vector{GS}` with a `Float64`
-copy of `other_gses` first, then new `(latitude, longitude)` tuples [rad]. Retain
-existing heights [m], container forms, order, and duplicates; do not mutate inputs.
+Select up to `n` new cities in catalog order. Return `Vector{GS}` with `other_gses`
+converted to `GS` first, then the new stations at zero height. Retain existing
+heights [m], order, and duplicates; do not mutate inputs.
 New exact latitude/longitude duplicates are skipped without angle normalization.
 `Val(:rows)` returns only the selected CSV rows.
 
@@ -124,7 +123,7 @@ function _population_rows!(gses, n; max_rows, min_distance, verbose)
     _validate_limit("max_rows", max_rows)
     _validate_nonnegative("min_distance", min_distance)
 
-    seen = Set((gs[1], gs[2]) for gs in gses)
+    seen = Set((gs.latitude_rad, gs.longitude_rad) for gs in gses)
 
     catalog = Rows(CITY_DATA_FILE)
     selected_rows = eltype(catalog)[]
@@ -138,12 +137,12 @@ function _population_rows!(gses, n; max_rows, min_distance, verbose)
             return selected_rows
         end
 
-        lat, lon = _parse_lat_lon(row.lat, row.lng)
+        coords = _parse_lat_lon(row.lat, row.lng)
+        station = GS(coords)
 
-        coords = (lat, lon)
-        if !(coords in seen) && _outside_min_distance(coords, gses, min_distance)
+        if !(coords in seen) && _outside_min_distance(station, gses, min_distance)
             push!(seen, coords)
-            push!(gses, coords)
+            push!(gses, station)
             push!(selected_rows, row)
             count += 1
         end
@@ -155,12 +154,12 @@ end
 """
     generate_city_gses(city_names::Vector{String}; other_gses=[], verbose=false)
 
-Return `Vector{GS}` with a `Float64` copy of `other_gses` followed by requested
-cities as `(latitude, longitude)` tuples [rad]. Match `city_ascii` case-insensitively,
+Return `Vector{GS}` with `other_gses` converted to `GS`, followed by the requested
+cities at zero height. Match `city_ascii` case-insensitively,
 removing request diacritics; select first matches in catalog order. Missing names
 add nothing; `verbose=true` reports unmatched or duplicate requests.
 
-Preserve existing heights [m], forms, order, and duplicates without mutating inputs.
+Preserve existing heights [m], order, and duplicates without mutating inputs.
 Skip new exact latitude/longitude duplicates. Throw `ArgumentError` for nonfinite
 converted existing coordinates.
 """
@@ -168,7 +167,7 @@ function generate_city_gses(
     city_names::Vector{String}; other_gses::Vector=[], verbose::Bool=false
 )
     gses = _normalized_stations(other_gses)
-    seen = Set((gs[1], gs[2]) for gs in gses)
+    seen = Set((gs.latitude_rad, gs.longitude_rad) for gs in gses)
 
     remaining = normalize.(lowercase.(city_names); stripmark=true)
 
@@ -179,11 +178,11 @@ function generate_city_gses(
 
         row_city_normalized = normalize(lowercase(row.city_ascii))
         if row_city_normalized ∈ remaining
-            city_gs = _parse_lat_lon(row.lat, row.lng)
+            coords = _parse_lat_lon(row.lat, row.lng)
 
-            if !(city_gs in seen)
-                push!(seen, city_gs)
-                push!(gses, city_gs)
+            if !(coords in seen)
+                push!(seen, coords)
+                push!(gses, GS(coords))
             elseif verbose
                 println("Duplicate: $(row.city_ascii) already in station list, skipping")
             end
@@ -204,9 +203,9 @@ end
                          min_distance=0, force_land=false, verbose=false,
                          rng=nothing, seed=nothing)
 
-Sample up to `n` new stations uniformly on a sphere. Return `Vector{GS}` with a
-`Float64` copy of `other_gses` first, then latitude/longitude tuples [rad]. Preserve
-existing heights [m], forms, order, and duplicates without mutating inputs; reject
+Sample up to `n` new stations uniformly on a sphere. Return `Vector{GS}` with
+`other_gses` converted to `GS` first, then the new stations at zero height. Preserve
+existing heights [m], order, and duplicates without mutating inputs; reject
 new exact latitude/longitude duplicates without angle normalization.
 
 `max_attempts` is a finite nonnegative integer-valued candidate budget; exhaustion
@@ -244,7 +243,7 @@ function generate_random_gses(
         println("Generating $n random ground stations")
     end
     gses = _normalized_stations(other_gses)
-    seen = Set((gs[1], gs[2]) for gs in gses)
+    seen = Set((gs.latitude_rad, gs.longitude_rad) for gs in gses)
 
     generated = 0
     attempts = 0
@@ -257,14 +256,15 @@ function generate_random_gses(
         lon = π * (2 * rand(rng) - 1)
 
         coords = (lat, lon)
-        if coords in seen || !_outside_min_distance(coords, gses, min_distance)
+        station = GS(coords)
+        if coords in seen || !_outside_min_distance(station, gses, min_distance)
             continue
         end
         if force_land && !is_land(lat, lon)
             continue
         end
         push!(seen, coords)
-        push!(gses, coords)
+        push!(gses, station)
         generated += 1
     end
 
@@ -279,7 +279,7 @@ end
     generate_equispaced_gses(n::Integer; fail_on_even=true)
 
 Generate a symmetric Fibonacci lattice of approximately equispaced stations on a
-sphere. Return `Vector{GS}` of `Float64` `(latitude, longitude)` tuples [rad].
+sphere. Return `Vector{GS}` of stations at zero height.
 
 `fail_on_even=true` requires odd `n`; when false, increase a positive even count
 to the next odd integer. Zero returns `GS[]`. Throw `ArgumentError` for negative
@@ -318,7 +318,7 @@ function generate_equispaced_gses(n::Integer; fail_on_even::Bool=true)
             lon -= 2π
         end
 
-        push!(gses, (Float64(lat), Float64(lon)))
+        push!(gses, GS(lat, lon))
     end
 
     return gses
@@ -328,9 +328,9 @@ end
     generate_grid_gses(; equatorial_distance_km=400, discount_func=lat_rad->0,
                        other_gses=[], force_land=false)
 
-Return `Vector{GS}` with a `Float64` copy of `other_gses`, followed by staggered
-latitude layers from equator toward poles. New points are latitude/longitude
-tuples [rad]. Preserve existing heights [m], forms, order, and duplicates without
+Return `Vector{GS}` with `other_gses` converted to `GS`, followed by staggered
+latitude layers from equator toward poles. New stations have zero height.
+Preserve existing heights [m], order, and duplicates without
 mutating inputs; skip new exact latitude/longitude duplicates.
 
 `equatorial_distance_km::Integer` sets positive equatorial spacing [km].
@@ -352,7 +352,7 @@ function generate_grid_gses(;
         throw(ArgumentError("equatorial_distance_km must be positive"))
     end
     gses = _normalized_stations(other_gses)
-    seen = Set((gs[1], gs[2]) for gs in gses)
+    seen = Set((gs.latitude_rad, gs.longitude_rad) for gs in gses)
 
     stations_per_layer = ceil(EQUATORIAL_CIRCUMFERENCE_KM / equatorial_distance_km)
     # Staggered rows use the equilateral-triangle height for north-south spacing.
@@ -366,7 +366,7 @@ function generate_grid_gses(;
         coords = _to_float64(gs)
         if !(coords in seen) && (!force_land || is_land(coords))
             push!(seen, coords)
-            push!(gses, coords)
+            push!(gses, GS(coords))
         end
     end
 
@@ -397,7 +397,7 @@ function generate_grid_gses(;
             coords = _to_float64(gs)
             if !(coords in seen) && (!force_land || is_land(coords))
                 push!(seen, coords)
-                push!(gses, coords)
+                push!(gses, GS(coords))
             end
         end
     end

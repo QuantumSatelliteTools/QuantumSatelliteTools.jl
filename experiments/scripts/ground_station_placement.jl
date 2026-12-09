@@ -17,15 +17,10 @@ using QuantumSatelliteTools.Network:
     Node, Link, satellite, ground_station, NodeLabel, is_ground_station
 using QuantumSatelliteTools.GroundStations:
     generate_population_center_gses, generate_grid_gses
-using QuantumSatelliteTools.LossCalculation:
-    dB_to_prob, prob_to_dB, swapping_loss_dB, total_loss_dB
+using QuantumSatelliteTools.LossCalculation: dB_to_prob, swapping_loss_dB, total_loss_dB
 using QuantumSatelliteTools.Simulator: simulate!
-using QuantumSatelliteTools
 using QuantumSatelliteTools.AstronomyGeometry: GS
-using QuantumSatelliteTools.Satellites: Propagator, generate_regular_array_TLEs
-@info "Loading PyPlot and PyCall; initializing Python/Matplotlib"
-using PyPlot
-using PyCall
+using QuantumSatelliteTools
 @info "Dependencies loaded"
 
 """
@@ -77,15 +72,15 @@ end
 """
     generate_population_center_gs_weights(n::Integer)
 
-Return `(coordinates, weight)` pairs for the first `n` selected population
-centers. Coordinates are `Float64` angles [rad]; weights are normalized by the largest
-selected population.
+Return `(station, weight)` pairs for the first `n` selected population centers.
+Stations are `GS` values with angles in radians and height 0 m. Weights are
+normalized by the largest selected population.
 """
 function generate_population_center_gs_weights(n::Integer)
     rows = generate_population_center_gses(Val(:rows), n)
     gs_populations = [
         (
-            (deg2rad(parse(Float64, row.lat)), deg2rad(parse(Float64, row.lng))),
+            GS(deg2rad(parse(Float64, row.lat)), deg2rad(parse(Float64, row.lng))),
             parse(Int64, row.population),
         ) for row in rows
     ]
@@ -148,7 +143,7 @@ function grid_gs_importance_evaluation_fn(links::Vector{Link})
             end
         end
 
-        for other_pop_center_gs in pop_center_gses[(i + 1):end]
+        for other_pop_center_gs in pop_center_gses[(i+1):end]
             path_nodes::Vector{Node} = []
             curr_idx = node_to_idx[other_pop_center_gs.id]
             source_idx = node_to_idx[pop_center_gs.id]
@@ -165,7 +160,7 @@ function grid_gs_importance_evaluation_fn(links::Vector{Link})
                     length(path_nodes),
                     pop_center_gs,
                     other_pop_center_gs,
-                    path_nodes[2:(end - 1)],
+                    path_nodes[2:(end-1)],
                     path_loss_dB,
                 )
             end
@@ -212,8 +207,11 @@ function visualize_gs_importances(
         gs => importance for (gs, importance) in importances if importance > 0.0
     )
 
-    plotting = Base.get_extension(QuantumSatelliteTools, :QuantumSatelliteToolsPyPlotExt)
-    return plotting.plot_gs_selections(spacing, pop_center_gses, filtered_importances)
+    # The plotting extension can be loaded during this run of main.
+    return Base.invokelatest() do
+        plotting = Base.get_extension(QuantumSatelliteTools, :QuantumSatelliteToolsPyPlotExt)
+        return plotting.plot_gs_selections(spacing, pop_center_gses, filtered_importances)
+    end
 end
 
 """
@@ -222,7 +220,8 @@ end
 
 Run the ground-station placement experiment over the requested grid spacings [km].
 Duration and step use [s]; `orbits` sets planes per constellation family.
-Use `plot=false` to skip map display (Cartopy is required when plotting).
+Use `plot=false` to run without loading the plotting dependencies.
+Plotting requires Cartopy.
 Report setup timings, per-sample link/evaluation progress, and scenario summaries.
 """
 function main(;
@@ -235,6 +234,10 @@ function main(;
 )
     started_ns = time_ns()
     @info "Experiment configuration" duration_s step_s orbits population_centers grid_spacings_km plot
+    if plot
+        @info "Loading PyPlot and PyCall; initializing Python/Matplotlib"
+        @eval import PyPlot, PyCall
+    end
     @info "Building constellation" expected_satellites = 100 * orbits
     phase_ns = time_ns()
     satellites = build_optimized_constellation(; orbits)
@@ -332,5 +335,5 @@ function main(;
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    main()
+    main(0)
 end

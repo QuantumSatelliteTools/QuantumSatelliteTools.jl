@@ -5,17 +5,16 @@ constellation generation, channel models, and network simulation.
 
 ## Running the tests
 
-With Julia 1.12 or later and the project dependencies installed, run from the
-repository root:
+With Julia 1.12 or later, run from the repository root:
 
 ```sh
-julia --project=. test/runtests.jl
+julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-The runner loads shared TLE fixtures in `fixtures/tles.jl` before including the
-domain-grouped files under `physics/`, `inputs/`, and `network/`. Research-preset
-tests live in `experiments/test/runtests.jl` and run separately with the experiment
-environment (or the root environment for the constellation-only checks).
+`Pkg.test` installs the test-only dependencies (Suppressor and the Sockets
+standard library) declared in `Project.toml`. The runner loads shared TLE fixtures
+in `fixtures/tles.jl` before including the domain-grouped files under `physics/`,
+`inputs/`, and `network/`.
 
 ## Scope and dependencies
 
@@ -24,7 +23,8 @@ environment (or the root environment for the constellation-only checks).
 - Ground-station generation and lazy geographic-data loading.
 - Synthetic constellations, optical losses, network models, and simulation.
 
-Satellite tests use local TLE fixtures and make no catalog requests. Geographic
+Satellite tests use local TLE fixtures and make no catalog requests; the default
+downloader is checked against a server on the local machine. Geographic
 tests use GeoDatasets land-sea masks, which may require a download on first use.
 Plotting, fresh-process loading, and module-structure checks are outside the
 suite's scope.
@@ -41,7 +41,7 @@ Simulation tests cover explicit epochs, sample boundaries, callable predicates a
 metrics, optional progress, and repeat runs. Network tests check role validation,
 shared state, and identity/hash stability under mutation.
 
-Station tests check retained ordering/types, exact duplicates, count/limit edge
+Station tests check retained ordering/heights, exact duplicates, count/limit edge
 cases, partial results, RNG independence, and grid callback validation.
 
 ## Coverage
@@ -49,7 +49,7 @@ cases, partial results, RNG independence, and grid callback validation.
 Run from the repository root to collect Julia line coverage:
 
 ```sh
-julia --code-coverage=@ --project=. test/runtests.jl
+julia --project=. -e 'using Pkg; Pkg.test(; coverage=true)'
 ```
 
 Julia writes `.cov` files beside instrumented files in the working directory.

@@ -21,10 +21,16 @@ function haversine_for_tests(lat1, lon1, lat2, lon2)
     return 6371 * 2 * asin(sqrt(a))
 end
 
+# Latitude and longitude [rad] of a `GS` or a station tuple.
+function lat_lon(gs)
+    station = GS(gs)
+    return (station.latitude_rad, station.longitude_rad)
+end
+
 function check_min_distance_constraint(gses, min_dist)
     for i in eachindex(gses)
         for j in (i + 1):length(gses)
-            d = haversine_for_tests(gses[i]..., gses[j]...)
+            d = haversine_for_tests(lat_lon(gses[i])..., lat_lon(gses[j])...)
             if d < min_dist * 0.99
                 return false
             end
@@ -34,13 +40,11 @@ function check_min_distance_constraint(gses, min_dist)
 end
 
 function is_approx_in(point, collection; atol=1e-3)
-    return any(
-        isapprox(point[1], p[1]; atol) && isapprox(point[2], p[2]; atol) for p in collection
-    )
+    return any(all(isapprox.(lat_lon(point), lat_lon(p); atol)) for p in collection)
 end
 
 function in_coord_range(gs::GS)
-    return -π / 2 <= gs[1] <= π / 2 && -π <= gs[2] <= π
+    return -π / 2 <= gs.latitude_rad <= π / 2 && -π <= gs.longitude_rad <= π
 end
 
 const NYC = (deg2rad(40.7), deg2rad(-73.9))
@@ -54,6 +58,11 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
         @test GroundStations._parse_lat_lon("45", "-90") == (deg2rad(45), deg2rad(-90))
         @test is_duplicate((0, 0), [(0.0, 0.0, 100.0)])
         @test !is_duplicate((1, 0), [(0.0, 0.0)])
+        # A `GS` always has a height; a two-element tuple compares angles only.
+        @test is_duplicate(GS(0, 0), [GS(0.0, 0.0)])
+        @test is_duplicate((0, 0), [GS(0.0, 0.0, 100.0)])
+        @test !is_duplicate(GS(0, 0), [(0.0, 0.0, 100.0)])
+        @test !is_duplicate(GS(0, 0, 100), [GS(0.0, 0.0)])
     end
 
     @testset "is_outside_min_distance" begin
@@ -156,6 +165,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
         @testset "return type" begin
             @test is_land((0, 0, 0)) isa Bool  # Tuple input
+            @test is_land(GS(NYC)) == is_land(NYC) # Station input
             @test is_land(0, 0, 0) isa Bool    # Separate arguments
         end
 
@@ -212,7 +222,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             existing = [NYC, LONDON, TOKYO, SYDNEY]
             gses = generate_population_center_gses(5; other_gses=existing)
             @test length(gses) == 9
-            @test all(gs::GS -> is_approx_in(gs, gses), existing)
+            @test all(gs -> is_approx_in(gs, gses), existing)
             gses = generate_population_center_gses(5; other_gses=[])
             @test length(gses) == 5
             gses = generate_population_center_gses(5; other_gses=[NYC])
@@ -244,9 +254,8 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
         @testset "return type" begin
             gses = generate_population_center_gses(5)
-            @test gses isa Vector
-            @test all(gs::GS -> length(gs) == 2, gses)
-            @test all(gs::GS -> all(isreal, gs), gses)
+            @test gses isa Vector{GS}
+            @test all(gs -> gs.height_m == 0, gses)
         end
 
         @testset "error handling" begin
@@ -390,7 +399,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             @test is_approx_in(NYC, gses)
             gses = generate_city_gses(["London", "Tokyo"]; other_gses=[NYC, SYDNEY])
             @test length(gses) == 4
-            @test all(gs::GS -> is_approx_in(gs, gses), [NYC, SYDNEY])
+            @test all(gs -> is_approx_in(gs, gses), [NYC, SYDNEY])
             gses = generate_city_gses(["London", "Tokyo"]; other_gses=[])
             @test length(gses) == 2
             gses = generate_city_gses(["London", "Tokyo"]; other_gses=[NYC])
@@ -409,9 +418,8 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
         @testset "return type" begin
             gses = generate_city_gses(["New York", "London", "Tokyo"])
-            @test gses isa Vector
-            @test all(gs::GS -> length(gs) == 2, gses)
-            @test all(gs::GS -> all(isreal, gs), gses)
+            @test gses isa Vector{GS}
+            @test all(gs -> gs.height_m == 0, gses)
         end
 
         @testset "error handling" begin
@@ -436,8 +444,8 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
         @testset "distribution" begin
             gses = generate_random_gses(100; seed=42)
-            lats = [lat for (lat, lon) in gses]
-            lons = [lon for (lat, lon) in gses]
+            lats = [gs.latitude_rad for gs in gses]
+            lons = [gs.longitude_rad for gs in gses]
             @test minimum(lats) < 0 && maximum(lats) > 0
             @test minimum(lons) < 0 && maximum(lons) > 0
         end
@@ -530,9 +538,8 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
         @testset "return type" begin
             gses = generate_random_gses(5)
-            @test gses isa Vector
-            @test all(gs::GS -> length(gs) == 2, gses)
-            @test all(gs::GS -> all(isreal, gs), gses)
+            @test gses isa Vector{GS}
+            @test all(gs -> gs.height_m == 0, gses)
         end
 
         @testset "error handling" begin
@@ -580,25 +587,24 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
         @testset "distribution" begin
             gses = generate_equispaced_gses(25)
-            lats = [lat for (lat, lon) in gses]
-            lons = [lon for (lat, lon) in gses]
+            lats = [gs.latitude_rad for gs in gses]
+            lons = [gs.longitude_rad for gs in gses]
             @test maximum(lats) - minimum(lats) > π / 2
             @test minimum(lats) < 0 && maximum(lats) > 0
             @test minimum(lons) < 0 && maximum(lons) > 0
 
             gses = generate_equispaced_gses(17)
             avg_dist = mean(
-                haversine_for_tests(gses[i]..., gses[j]...) for i in eachindex(gses) for
-                j in (i + 1):length(gses)
+                haversine_for_tests(lat_lon(gses[i])..., lat_lon(gses[j])...) for
+                i in eachindex(gses) for j in (i + 1):length(gses)
             )
             @test avg_dist > 1000  # More than 1000 km for 17 points
         end
 
         @testset "return type" begin
             gses = generate_equispaced_gses(5)
-            @test gses isa Vector
-            @test all(gs::GS -> length(gs) == 2, gses)
-            @test all(gs::GS -> all(isreal, gs), gses)
+            @test gses isa Vector{GS}
+            @test all(gs -> gs.height_m == 0, gses)
         end
 
         @testset "error handling" begin
@@ -623,15 +629,15 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             gses = generate_grid_gses(equatorial_distance_km=200)
             @test all(in_coord_range, gses)
 
-            near_equator = count(gs::GS -> abs(gs[1]) < π / 6, gses)
-            near_poles = count(gs::GS -> abs(gs[1]) > 5 * π / 12, gses)
+            near_equator = count(gs::GS -> abs(gs.latitude_rad) < π / 6, gses)
+            near_poles = count(gs::GS -> abs(gs.latitude_rad) > 5 * π / 12, gses)
             @test near_equator > near_poles
         end
 
         @testset "global coverage" begin
             gses = generate_grid_gses(equatorial_distance_km=600)
-            lons = [lon for (lat, lon) in gses]
-            lats = [lat for (lat, lon) in gses]
+            lons = [gs.longitude_rad for gs in gses]
+            lats = [gs.latitude_rad for gs in gses]
             @test minimum(lons) < -π / 2 && maximum(lons) > π / 2
             @test minimum(lats) < -π / 4 && maximum(lats) > π / 4
         end
@@ -661,14 +667,14 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
                 equatorial_distance_km=500; discount_func=discount_poles
             )
 
-            near_poles = count(gs::GS -> abs(gs[1]) > 5 * π / 12, gses)
-            near_equator = count(gs::GS -> abs(gs[1]) < π / 8, gses)
+            near_poles = count(gs::GS -> abs(gs.latitude_rad) > 5 * π / 12, gses)
+            near_equator = count(gs::GS -> abs(gs.latitude_rad) < π / 8, gses)
             @test near_equator >= near_poles
         end
 
         @testset "equatorial_distance_km parameter" begin
             gses = generate_grid_gses(equatorial_distance_km=500)
-            near_equator = count(gs::GS -> abs(gs[1]) < 0.1, gses)
+            near_equator = count(gs::GS -> abs(gs.latitude_rad) < 0.1, gses)
             @test near_equator > 0
 
             gses = generate_grid_gses(equatorial_distance_km=2000)
@@ -704,7 +710,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
             existing = [NYC, LONDON]
             gses = generate_grid_gses(equatorial_distance_km=500; other_gses=existing)
             @test length(gses) >= length(existing)
-            @test all(gs::GS -> is_approx_in(gs, gses), existing)
+            @test all(gs -> is_approx_in(gs, gses), existing)
         end
 
         @testset "other_gses parameter: with force_land" begin
@@ -716,8 +722,8 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
 
         @testset "return type" begin
             gses = generate_grid_gses()
-            @test all(gs -> gs isa Tuple && length(gs) == 2, gses)
-            @test all(gs -> all(isreal, gs), gses)
+            @test gses isa Vector{GS}
+            @test all(gs -> gs.height_m == 0, gses)
         end
 
         @testset "error handling" begin
@@ -742,15 +748,13 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
         for (name, result) in results
             @testset "$name" begin
                 @test result isa Vector{GS}
-                @test result[1:2] == [Float64.(gs) for gs in existing]
-                @test all(gs -> all(value -> value isa Float64, gs), result)
+                @test result[1:2] == [GS(0.0, 0.0, 100.0), GS(0.0, 0.0, 100.0)]
             end
         end
         @test existing == original
         @test !is_outside_min_distance(1, 1, [(0.0, 0.0)], typemax(Int))
         retained = [SVector(0, 0, 100)]
-        @test first(generate_random_gses(0; other_gses=retained)) ===
-            SVector(0.0, 0.0, 100.0)
+        @test first(generate_random_gses(0; other_gses=retained)) === GS(0.0, 0.0, 100.0)
         @test_throws ArgumentError generate_population_center_gses(-1)
         @test_throws ArgumentError generate_population_center_gses(Val(:rows), -1)
         @test_throws ArgumentError generate_random_gses(-1)
@@ -770,7 +774,7 @@ const ST_PAUL = (deg2rad(44.95), deg2rad(-93.09))
         @test isempty(generate_population_center_gses(Val(:rows), 1; max_rows=0))
         @test isempty(generate_random_gses(1; max_attempts=0, seed=42))
         @test generate_random_gses(0; other_gses=[(0, 0)], force_land=true, seed=42) ==
-            [(0.0, 0.0)]
+            [GS(0.0, 0.0)]
         candidate = generate_random_gses(1; seed=42)
         @test generate_random_gses(1; other_gses=candidate, max_attempts=1, seed=42) ==
             candidate

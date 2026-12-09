@@ -12,7 +12,7 @@ makedocs(;
     authors="Albert Williams <albertbpwilliams@gmail.com> and contributors",
     sitename="QuantumSatelliteTools.jl",
     format=Documenter.HTML(;
-        canonical="https://abpw.github.io/QuantumSatelliteTools.jl",
+        canonical="https://quantumsatellitetools.github.io/QuantumSatelliteTools.jl",
         edit_link="main",
         assets=String[],
     ),
@@ -35,4 +35,6 @@ makedocs(;
     ],
 )
 
-deploydocs(; repo="github.com/abpw/QuantumSatelliteTools.jl", devbranch="main")
+deploydocs(;
+    repo="github.com/QuantumSatelliteTools/QuantumSatelliteTools.jl", devbranch="main"
+)

@@ -2,6 +2,7 @@ using Test: @test, @testset, @test_throws
 using SatelliteToolboxPropagators: Propagators
 using SatelliteToolboxTle: read_tle
 using SatelliteToolboxBase: OrbitStateVector
+using QuantumSatelliteTools.AstronomyGeometry: GS
 using QuantumSatelliteTools.Network:
     Node, Link, NodeLabel, satellite, ground_station, is_satellite, is_ground_station
 using QuantumSatelliteTools.FreespaceChannels: FreespaceChannel
@@ -16,6 +17,11 @@ using QuantumSatelliteTools.FreespaceChannels: FreespaceChannel
         @test !is_ground_station(satellite_node)
         @test is_ground_station(station_node)
         @test !is_satellite(station_node)
+        # Station payloads are stored as `GS`, whichever form was supplied.
+        @test station_node.obj === GS(0.0, 0.0)
+        station = GS(0.1, 0.2, 30)
+        @test Node(station, 1, NodeLabel(ground_station)).obj === station
+        @test_throws ArgumentError Node((NaN, 0.0), 1, NodeLabel(ground_station))
     end
 
     @testset "network identity allocation" begin

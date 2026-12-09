@@ -1,6 +1,8 @@
-using Test: @test, @testset, @test_throws
+using Test: @test, @testset, @test_logs, @test_throws
+using Downloads: RequestError
 using JSON: JSON
 using SHA: sha256
+using Sockets: Sockets, accept, listenany
 using Suppressor: @capture_err
 using SatelliteToolboxTle: TLE, read_tle, read_tles, read_tles_from_file, tle_epoch
 using SatelliteToolboxPropagators: Propagators
@@ -9,6 +11,41 @@ using SatelliteAnalysis: GravityModels, IcgemFile, frozen_orbit
 using QuantumSatelliteTools
 using QuantumSatelliteTools.Satellites
 using QuantumSatelliteTools.SatelliteCatalog
+
+"""
+    with_local_http_server(test_body, responses)
+
+Call `test_body(base_url)` while a server on a free local port answers each request
+target in `responses` with its `(status_line, body)` pair. No request leaves the
+machine.
+"""
+function with_local_http_server(test_body, responses)
+    port, server = listenany(Sockets.localhost, 8000)
+    server_task = @async while true
+        socket = try
+            accept(server)
+        catch
+            break  # The server was closed.
+        end
+        target = split(readline(socket), ' ')[2]
+        while !isempty(readline(socket))  # Skip the request headers.
+        end
+        status_line, body = responses[target]
+        write(
+            socket,
+            "HTTP/1.1 $status_line\r\nContent-Length: $(sizeof(body))\r\n",
+            "Connection: close\r\n\r\n",
+            body,
+        )
+        close(socket)
+    end
+    try
+        return test_body("http://$(Sockets.localhost):$port")
+    finally
+        close(server)
+        wait(server_task)
+    end
+end
 
 @testset "Satellite catalog and active selection" begin
     # All selector queries use fake transport; exports stay local.
@@ -81,6 +118,13 @@ using QuantumSatelliteTools.SatelliteCatalog
             output = joinpath(directory, "export.tle")
             @test_throws MethodError save_TLEs(cache, output)
             save_TLEs(cache, output, "stations")
+            if !Sys.iswindows()
+                # Cache files and exports are readable beyond their owner.
+                cache_file = joinpath(cache.path, "gp-stations.data")
+                for file in (output, output * ".json", cache_file)
+                    @test filemode(file) & 0o777 == 0o644
+                end
+            end
             provenance = JSON.parsefile(output * ".json")
             @test provenance["sha256"] == bytes2hex(sha256(read(output)))
             @test provenance["source_sha256"] == bytes2hex(sha256(response[]))
@@ -128,9 +172,16 @@ using QuantumSatelliteTools.SatelliteCatalog
             revision[] = "v3"
             now[] += 7200
             fail[] = true
-            @test_throws ErrorException query(25544)
+            # A failed refresh warns and returns the previous snapshot without retrying.
+            previous = @test_logs (:warn, r"using the saved snapshot") query(25544)
+            @test only(previous).satellite_number == 25544
             attempts = length(urls)
-            @test_throws ErrorException query(25544)
+            @test_logs (:warn, r"using the saved snapshot") query(25544)
+            @test length(urls) == attempts
+            # With no snapshot to fall back on, the failure propagates.
+            @test_throws ErrorException query("weather")
+            attempts = length(urls)
+            @test_throws ErrorException query("weather")
             @test length(urls) == attempts
             save_TLEs(cache, output, 25544)
             @test only(read_tles_from_file(output)).satellite_number == 25544
@@ -140,6 +191,8 @@ using QuantumSatelliteTools.SatelliteCatalog
                 @test_throws ArgumentError save_TLEs(cache, output, id)
             end
             @test_throws ArgumentError query("stations&NAME=other")
+            @test_throws ArgumentError query("stations\n")
+            @test_throws ArgumentError save_TLEs(cache, output, "stations\n")
             @test_throws ArgumentError save_TLEs(cache, output, "../outside")
             @test_throws ArgumentError save_TLEs(cache, output, "missing")
             @test length(urls) == attempts
@@ -236,7 +289,11 @@ using QuantumSatelliteTools.SatelliteCatalog
             original = read(source)
             response[] = text * "\nincomplete"
             now[] += 7200
-            @test_throws ArgumentError get_satellite_TLEs(cache, "stations")
+            # An invalid response leaves the previous snapshot in place and in use.
+            previous = @test_logs (:warn, r"using the saved snapshot") get_satellite_TLEs(
+                cache, "stations"
+            )
+            @test only(previous).satellite_number == 25544
             @test read(source) == original
             destination = joinpath(directory, "existing-directory")
             mkdir(destination)
@@ -282,9 +339,15 @@ using QuantumSatelliteTools.SatelliteCatalog
             @test only(get_satellite_TLEs(cache, 25544)).satellite_number == 25544
             now[] += 7200
             fail_directory[] = true
-            @test_throws ArgumentError get_satellite_TLEs(cache, 25544)
-            @test calls[] == 3
-            @test_throws ErrorException get_satellite_TLEs(cache, 25544)
+            # A failed directory check falls back to the snapshot and is not repeated.
+            fallback_warning = (:warn, r"using the saved snapshot")
+            for _ in 1:2
+                previous = @test_logs fallback_warning get_satellite_TLEs(cache, 25544)
+                @test only(previous).satellite_number == 25544
+                @test calls[] == 3
+            end
+            # A query with no snapshot cannot fall back while the check is blocked.
+            @test_throws ErrorException get_satellite_TLEs(cache, "stations")
             @test calls[] == 3
             output = joinpath(directory, "previous.tle")
             save_TLEs(cache, output, 25544)
@@ -306,6 +369,59 @@ using QuantumSatelliteTools.SatelliteCatalog
             write(joinpath(directory, "gp-invalid.data"), "Invalid query")
             @test_throws ArgumentError save_TLEs(cache, path, "invalid")
             @test read(path, String) == "previous output"
+        end
+    end
+
+    @testset "export without provenance" begin
+        mktempdir() do directory
+            cache = CelesTrakCache(directory)
+            text = convert(String, read_tle(TEST_TLES[:ISS]; verify_checksum=false))
+            source = joinpath(directory, "gp-stations.data")
+            write(source, text)
+            output = joinpath(directory, "saved.tle")
+            # Try no sidecar, then one that records only an interrupted first download.
+            for sidecar in (nothing, (; attempted=10000.0, failed=true))
+                if !isnothing(sidecar)
+                    write(source * ".json", JSON.json(sidecar))
+                end
+                save_TLEs(cache, output, "stations")
+                provenance = JSON.parsefile(output * ".json")
+                @test isnothing(provenance["source_url"])
+                @test isnothing(provenance["retrieved_at_unix_s"])
+                @test provenance["source_sha256"] == bytes2hex(sha256(text))
+                @test only(get_satellite_TLEs(output)).satellite_number == 25544
+            end
+        end
+    end
+
+    @testset "hashing large responses" begin
+        # SHA-256 test vector from FIPS 180-2, appendix B.1.
+        @test SatelliteCatalog._sha256_hex("abc") ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        # `sha256(::String)` needs over ten seconds at this size on Julia 1.12, where
+        # its time grows quadratically; hashing the bytes takes milliseconds.
+        text = repeat("a", 2_000_000)
+        @test (@elapsed SatelliteCatalog._sha256_hex(text)) < 5
+    end
+
+    @testset "default downloader" begin
+        responses = Dict(
+            "/ok" => ("200 OK", "payload"),
+            "/no-data" => ("404 Not Found", "No GP data found\n"),
+            "/missing" => ("404 Not Found", "Not Found"),
+            "/error" => ("500 Internal Server Error", "No GP data found"),
+        )
+        with_local_http_server(responses) do base_url
+            function download_text(target)
+                return SatelliteCatalog._download_text(
+                    SatelliteCatalog._download_response, base_url * target
+                )
+            end
+            @test download_text("/ok") == "payload"
+            # CelesTrak reports an empty GP query with status 404; cache it as no data.
+            @test isempty(SatelliteCatalog._parse_celestrak_tles(download_text("/no-data")))
+            @test_throws RequestError download_text("/missing")
+            @test_throws RequestError download_text("/error")
         end
     end
 end

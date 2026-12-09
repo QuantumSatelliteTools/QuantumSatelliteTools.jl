@@ -1,27 +1,59 @@
 # Coordinate representations and validation
 
 """
+    GS(latitude_rad::Real, longitude_rad::Real, height_m::Real=0)
+    GS(coordinates::InputGS)
+
+Ground-station position in geodetic coordinates, stored as `Float64`: latitude and
+longitude [rad] and ellipsoidal height [m], which defaults to zero.
+
+Accept separate components, or `(latitude, longitude[, height])` as a two- or
+three-element real tuple or static vector; `GS(gs::GS)` returns `gs`. Angles are
+kept as given, without range checks or normalization modulo `2π`. Throw
+`ArgumentError` for components that are nonfinite after conversion to `Float64`.
+
+# Fields
+
+- `latitude_rad::Float64`: Geodetic latitude [rad].
+- `longitude_rad::Float64`: Longitude [rad].
+- `height_m::Float64`: Height above the ellipsoid [m].
+
+See also [`InputGS`](@ref), [`geodetic_to_ecef`](@ref).
+"""
+struct GS
+    latitude_rad::Float64
+    longitude_rad::Float64
+    height_m::Float64
+
+    function GS(latitude_rad::Real, longitude_rad::Real, height_m::Real=0)
+        gs = new(latitude_rad, longitude_rad, height_m)
+        # Check the stored values, so that overflow during conversion is caught too.
+        validate_coordinates(gs.latitude_rad, gs.longitude_rad, gs.height_m)
+        return gs
+    end
+end
+
+"""
     InputGS
 
-Two- or three-element real tuples and static vectors accepted as ground-station
-coordinates `(latitude, longitude[, height])`, with angles [rad] and ellipsoidal
-height [m]. Each function defines its default height.
+Two- or three-element real tuples and static vectors accepted in place of a
+[`GS`](@ref) as ground-station coordinates `(latitude, longitude[, height])`, with
+angles [rad] and ellipsoidal height [m]. `GS(coordinates)` converts them; an
+omitted height becomes zero.
 
-See also [`GS`](@ref), [`Point3D`](@ref).
+See also [`Point3D`](@ref).
 """
 const InputGS = Union{
     Tuple{<:Real,<:Real},Tuple{<:Real,<:Real,<:Real},SVector{2,<:Real},SVector{3,<:Real}
 }
 
-"""
-    GS
+function GS(coordinates::InputGS)
+    return GS(coordinates...)
+end
 
-Ground-station coordinates `(latitude, longitude[, height])` stored as a tuple
-or static vector of `Float64`, with angles [rad] and ellipsoidal height [m].
-
-See also [`InputGS`](@ref).
-"""
-const GS = Union{NTuple{2,Float64},NTuple{3,Float64},SVector{2,Float64},SVector{3,Float64}}
+function GS(gs::GS)
+    return gs
+end
 
 """
     Point3D
@@ -72,78 +104,39 @@ end
 # Coordinate transformations
 
 """
-    geodetic_to_ecef(gs::InputGS; ellipsoid=WGS84_ELLIPSOID)
-    geodetic_to_ecef(gs::AbstractVector{<:Real}; ellipsoid=WGS84_ELLIPSOID)
-    geodetic_to_ecef(latitude::Real, longitude::Real, height::Real; ellipsoid=WGS84_ELLIPSOID)
+    geodetic_to_ecef(gs::GS; ellipsoid=WGS84_ELLIPSOID)
 
-Convert `(latitude, longitude[, height])` to an ECEF position vector [m] using
-`ellipsoid` (default: WGS84). Angles use [rad] and ellipsoidal height uses [m],
-defaulting to zero when omitted. Alternatively, supply three components.
+Convert a ground station to an ECEF position vector [m] on `ellipsoid` (default:
+WGS84). Angles are used directly, without normalization modulo `2π`.
 
-Finite angles are used directly without normalization modulo `2π`.
-Throw `ArgumentError` for nonfinite coordinates or vectors of length other than
-two or three.
+This is a method of `SatelliteToolboxTransformations.geodetic_to_ecef`. This module
+re-exports that function and `ecef_to_geodetic`, so both names also resolve when
+SatelliteToolbox is loaded. SatelliteToolbox's own methods take three numbers or a
+three-element vector and do not check for nonfinite values; build a `GS` to have
+station coordinates checked.
 
-See also [`ecef_to_geodetic`](@ref).
+See also [`GS`](@ref), [`eci_to_geodetic`](@ref).
 """
-function geodetic_to_ecef(
-    gs::Union{InputGS,AbstractVector{<:Real}}; ellipsoid::Ellipsoid{T}=WGS84_ELLIPSOID
-) where {T<:Real}
-    if !(length(gs) in (2, 3))
-        throw(
-            ArgumentError("Expected two or three geodetic coordinates, got $(length(gs)).")
-        )
-    end
-
-    gs_height = length(gs) > 2 ? gs[3] : 0
-    return geodetic_to_ecef(gs[1], gs[2], gs_height; ellipsoid=ellipsoid)
-end
-
-function geodetic_to_ecef(
-    latitude::Real, longitude::Real, height::Real; ellipsoid::Ellipsoid{T}=WGS84_ELLIPSOID
-) where {T<:Real}
-    validate_coordinates(latitude, longitude, height)
-
-    return SatelliteToolboxTransformations.geodetic_to_ecef(
-        latitude, longitude, height; ellipsoid=ellipsoid
-    )
+function SatelliteToolboxTransformations.geodetic_to_ecef(
+    gs::GS; ellipsoid::Ellipsoid=WGS84_ELLIPSOID
+)
+    return geodetic_to_ecef(gs.latitude_rad, gs.longitude_rad, gs.height_m; ellipsoid)
 end
 
 """
-    ecef_to_geodetic(x::Real, y::Real, z::Real; ellipsoid=WGS84_ELLIPSOID)
-    ecef_to_geodetic(point_ecef::Point3D; ellipsoid=WGS84_ELLIPSOID)
-    ecef_to_geodetic(point_ecef::AbstractVector{<:Real}; ellipsoid=WGS84_ELLIPSOID)
+    _ecef_to_gs(point_ecef::InputGS)
 
-Convert an ECEF position [m] to `(latitude, longitude, height)`, with angles [rad]
-and ellipsoidal height [m], using `ellipsoid` (default: WGS84). Accept separate
-components or a three-element tuple/vector.
-
-Throw `ArgumentError` for nonfinite coordinates or vectors of length other than
-three.
-
-See also [`geodetic_to_ecef`](@ref).
+Return the `GS` at a WGS84 ECEF position [m], supplied as three real components in
+a tuple or static vector. Throw `ArgumentError` for nonfinite coordinates or a
+number of components other than three.
 """
-function ecef_to_geodetic(
-    x::Real, y::Real, z::Real; ellipsoid::Ellipsoid{T}=WGS84_ELLIPSOID
-) where {T<:Real}
-    validate_coordinates(x, y, z)
-
-    return SatelliteToolboxTransformations.ecef_to_geodetic([x, y, z]; ellipsoid=ellipsoid)
-end
-
-function ecef_to_geodetic(
-    point_ecef::Union{Point3D,AbstractVector{<:Real}};
-    ellipsoid::Ellipsoid{T}=WGS84_ELLIPSOID,
-) where {T<:Real}
+function _ecef_to_gs(point_ecef::InputGS)
     if length(point_ecef) != 3
         throw(ArgumentError("Expected three ECEF coordinates, got $(length(point_ecef))."))
     end
-    validate_coordinates(point_ecef[1], point_ecef[2], point_ecef[3])
+    validate_coordinates(point_ecef)
 
-    coordinates = point_ecef isa AbstractVector ? point_ecef : collect(point_ecef)
-    return SatelliteToolboxTransformations.ecef_to_geodetic(
-        coordinates; ellipsoid=ellipsoid
-    )
+    return GS(ecef_to_geodetic(SVector{3}(point_ecef)))
 end
 
 """
@@ -210,7 +203,7 @@ Supplied states and coordinates are only transformed, using PEF without polar
 motion as the intermediate frame.
 Throw `ArgumentError` for nonfinite position coordinates or evaluation epochs.
 
-See also [`ecef_to_geodetic`](@ref), [`eci_to_geodetic!`](@ref).
+See also `ecef_to_geodetic`, [`eci_to_geodetic!`](@ref).
 """
 function eci_to_geodetic(sat_sv::OrbitStateVector; time::Time)
     return ecef_to_geodetic(eci_to_ecef(sat_sv; time=time))

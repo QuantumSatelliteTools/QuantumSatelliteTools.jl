@@ -71,6 +71,18 @@ end
             Function[simulation.downlink_pairwise_fn];
             time=epoch,
         ) isa Link
+
+        # No channel model connects two ground stations, so accepting them is an error.
+        station_pair = [station_node, blocked]
+        @test simulation.create_link!(
+            station_pair..., Function[simulation.downlink_pairwise_fn]; time=epoch
+        ) === nothing
+        @test_throws ArgumentError simulation.create_link!(
+            station_pair..., Function[(a, b) -> true]; time=epoch
+        )
+        @test_throws ArgumentError simulate!(
+            station_pair, 0, 1; epoch, pairwise_fns=[(a, b) -> true]
+        )
     end
 
     @testset "default metric" begin
@@ -82,6 +94,12 @@ end
         @test simulation.default_evaluation_fn(Link[]) == 0.0
         @test simulation.default_evaluation_fn(links) ≈
             2 * (diameter / (diameter + 2e-6))^2 * exp(-8)
+
+        # A comprehension over links yields a concretely typed vector.
+        typed_links = [link for link in links[1:1]]
+        @test typed_links isa Vector{Link{FreespaceChannel}}
+        @test simulation.default_evaluation_fn(typed_links) ≈
+            simulation.default_evaluation_fn(links) / 2
     end
 
     @testset "step geometry and forwarded options" begin
@@ -129,7 +147,7 @@ end
                 reference, (time - reference.sgp4d.epoch) * 86400, OrbitStateVector
             )
             position = eci_to_ecef(state; time=time)
-            expected = sqrt(sum(abs2, position .- geodetic_to_ecef(station)))
+            expected = sqrt(sum(abs2, position .- geodetic_to_ecef(GS(station))))
             @test distance ≈ expected atol = 1e-6
         end
     end

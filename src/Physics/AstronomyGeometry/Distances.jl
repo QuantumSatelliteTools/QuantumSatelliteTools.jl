@@ -1,21 +1,22 @@
 """
-    gs_gs_distance(gs1::InputGS, gs2::InputGS)
-    gs_gs_distance(::Val{:lat_lon}, gs1::InputGS, gs2::InputGS)
-    gs_gs_distance(::Val{:ECEF}, gs1::InputGS, gs2::InputGS)
+    gs_gs_distance(gs1, gs2)
+    gs_gs_distance(::Val{:lat_lon}, gs1, gs2)
+    gs_gs_distance(::Val{:ECEF}, point1::InputGS, point2::InputGS)
 
-Return the distance [m] between geodetic stations `(latitude, longitude[, height])`,
-with angles [rad] and ellipsoidal height [m], defaulting to zero. `Val(:lat_lon)`
-is equivalent to the default; `Val(:ECEF)` accepts three Cartesian components [m].
+Return the distance [m] between two ground stations, each a [`GS`](@ref) or an
+[`InputGS`](@ref) `(latitude, longitude[, height])` with angles [rad] and ellipsoidal
+height [m], defaulting to zero. `Val(:lat_lon)` is equivalent to the default;
+`Val(:ECEF)` accepts three Cartesian components [m] per station instead.
 
 Use Euclidean distance when the connecting segment has no interior Earth
 intersection and the stations are not both on the surface. Otherwise, use a
 spherical great-circle distance with radius `(SEMIMAJOR_RADIUS + SEMIMINOR_RADIUS) / 2`.
 Heights within 5 m of zero count as surface locations for this choice.
-Throw `ArgumentError` for nonfinite coordinates.
+Convert coordinates to `Float64`; throw `ArgumentError` for nonfinite coordinates.
 
 See also [`geodetic_to_ecef`](@ref), [`ellipsoid_line_intersection`](@ref).
 """
-function gs_gs_distance(gs1::InputGS, gs2::InputGS)
+function gs_gs_distance(gs1::GS, gs2::GS)
     pos1 = Tuple(geodetic_to_ecef(gs1))
     pos2 = Tuple(geodetic_to_ecef(gs2))
 
@@ -29,28 +30,31 @@ function gs_gs_distance(gs1::InputGS, gs2::InputGS)
     )
 
     # Surface stations use an arc even when endpoint intersections are excluded.
-    both_on_surface =
-        (length(gs1) == 2 || isapprox(gs1[3], 0; atol=5)) &&
-        (length(gs2) == 2 || isapprox(gs2[3], 0; atol=5))
+    both_on_surface = isapprox(gs1.height_m, 0; atol=5) && isapprox(gs2.height_m, 0; atol=5)
 
     if isempty(intersection_points) && !both_on_surface
         return norm(pos1 .- pos2)
     end
 
     # Invert haversine(angle) = (1 - cos(angle)) / 2, then scale by the mean semiaxis.
-    lat1, lon1 = gs1[1:2]
-    lat2, lon2 = gs2[1:2]
+    lat1, lon1 = gs1.latitude_rad, gs1.longitude_rad
+    lat2, lon2 = gs2.latitude_rad, gs2.longitude_rad
     haversine = (1 - cos(lat2 - lat1) + cos(lat1) * cos(lat2) * (1 - cos(lon2 - lon1))) / 2
-    central_angle_rad = acos(1 - haversine * 2)
+    # Rounding can leave the cosine just outside [-1, 1] for antipodal stations.
+    central_angle_rad = acos(clamp(1 - haversine * 2, -1, 1))
 
     return central_angle_rad * (SEMIMAJOR_RADIUS + SEMIMINOR_RADIUS) / 2
 end
 
-function gs_gs_distance(::Val{:ECEF}, gs1::InputGS, gs2::InputGS)
-    return gs_gs_distance(ecef_to_geodetic(gs1), ecef_to_geodetic(gs2))
+function gs_gs_distance(gs1::Union{GS,InputGS}, gs2::Union{GS,InputGS})
+    return gs_gs_distance(GS(gs1), GS(gs2))
 end
 
-function gs_gs_distance(::Val{:lat_lon}, gs1::InputGS, gs2::InputGS)
+function gs_gs_distance(::Val{:ECEF}, point1::InputGS, point2::InputGS)
+    return gs_gs_distance(_ecef_to_gs(point1), _ecef_to_gs(point2))
+end
+
+function gs_gs_distance(::Val{:lat_lon}, gs1::Union{GS,InputGS}, gs2::Union{GS,InputGS})
     return gs_gs_distance(gs1, gs2)
 end
 

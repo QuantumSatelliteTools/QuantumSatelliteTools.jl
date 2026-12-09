@@ -14,7 +14,7 @@ Requires Julia 1.12 or later.
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/abpw/QuantumSatelliteTools.jl")
+Pkg.add(url="https://github.com/QuantumSatelliteTools/QuantumSatelliteTools.jl")
 ```
 
 ## Usage
@@ -40,7 +40,7 @@ distance_m = gs_gs_distance(stations[1], stations[2])
 | [Network](Network/Network.md) | Nodes and links |
 | [Simulator](Network/Simulator.md) | Time-stepped network evaluation |
 
-Geographic angles use radians and distances use metres unless explicitly named
+Geographic angles use radians and distances use meters unless explicitly named
 otherwise. Time-dependent geometry requires a Julian date or `DateTime`.
 Functions ending in `!` mutate their arguments; geometry-based channel
 constructors also advance supplied propagators. Names beginning with `_` are internal.

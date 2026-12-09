@@ -16,10 +16,10 @@ random_stations = generate_random_gses(10; seed=42)
 grid = generate_grid_gses(; equatorial_distance_km=400, force_land=true)
 ```
 
-Generators return Float64 `(latitude, longitude)` pairs in radians. Supplied
-stations are copied first, retaining optional height [m] and container shape.
+Generators return a `Vector{GS}`, with angles in radians and new stations at zero
+height. Supplied stations, as `GS` values or tuples, come first and keep their height [m].
 For population/random generation, `n` counts new stations. New exact coordinate
-duplicates are skipped; existing duplicates remain. Spacing uses kilometres.
+duplicates are skipped; existing duplicates remain. Spacing uses kilometers.
 
 Random generation accepts an RNG or integer seed. Row/attempt limits can produce
 partial results. Fibonacci generation requires an odd positive count by default;

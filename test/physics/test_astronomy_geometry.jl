@@ -18,6 +18,19 @@ using QuantumSatelliteTools.Network
 using QuantumSatelliteTools.Satellites: Propagator
 using QuantumSatelliteTools.FreespaceChannels: Conditions, clear, fog, rain, snow
 
+# Load both packages' exports, as a user of both would. Bare names that the two
+# packages exported as different functions would be unusable here.
+module SharedConversionNames
+
+using SatelliteToolboxTransformations
+using QuantumSatelliteTools.AstronomyGeometry
+
+function station_round_trip(gs::GS)
+    return ecef_to_geodetic(geodetic_to_ecef(gs))
+end
+
+end
+
 # Return fresh mutable propagation state for each test.
 function iss_state()
     tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
@@ -42,13 +55,15 @@ end
             @test validate_coordinates(station[1:2]) === nothing
             @test validate_coordinates(SVector(station[1:2])) === nothing
 
+            @test GS(station) === GS(0.0, 0.0, 100.0)
+            @test GS(SVector(station)) === GS(0.0, 0.0, 100.0)
+            @test GS(station[1:2]) === GS(0.0, 0.0, 0.0)
+            @test GS(SVector(station[1:2])) === GS(0.0, 0.0, 0.0)
+
             expected_position = (SEMIMAJOR_RADIUS + 100, 0, 0)
-            @test all(isapprox.(geodetic_to_ecef(station), expected_position; atol=1))
-            @test all(
-                isapprox.(geodetic_to_ecef(SVector(station)), expected_position; atol=1)
-            )
-            @test all(isapprox.(ecef_to_geodetic(equator), (0, 0, 0); atol=1))
+            @test all(isapprox.(geodetic_to_ecef(GS(station)), expected_position; atol=1))
             @test all(isapprox.(ecef_to_geodetic(SVector(equator)), (0, 0, 0); atol=1))
+            @test isapprox(gs_gs_distance(Val(:ECEF), equator, SVector(equator)), 0; atol=1)
 
             @test isapprox(gs_gs_distance(station, (0, 0, 200)), 100; atol=1)
             @test isapprox(gs_gs_distance(SVector(station), (0, 0, 200)), 100; atol=1)
@@ -67,7 +82,7 @@ end
         @testset "mixed numeric tuples" begin
             point = (0, 0.0f0, 100.0)
             @test validate_coordinates(point) === nothing
-            @test geodetic_to_ecef(point) == geodetic_to_ecef((0.0, 0.0, 100.0))
+            @test GS(point) === GS(0.0, 0.0, 100.0)
             @test gs_gs_distance(point, (0, 0, 200)) ≈ 100
         end
 
@@ -75,7 +90,7 @@ end
             for bad in (T(NaN), T(Inf), T(-Inf)), coords in ((bad, zero(T)), (zero(T), bad))
                 for point in (coords, SVector(coords))
                     @test_throws ArgumentError validate_coordinates(point)
-                    @test_throws ArgumentError geodetic_to_ecef(point)
+                    @test_throws ArgumentError GS(point)
                     @test_throws ArgumentError gs_gs_distance(point, (0, 0, 100))
                     @test_throws ArgumentError gs_gs_distance((0, 0, 100), point)
                 end
@@ -90,10 +105,12 @@ end
 
                 for point in (coords, SVector(coords))
                     @test_throws ArgumentError validate_coordinates(point)
-                    @test_throws ArgumentError geodetic_to_ecef(point)
+                    @test_throws ArgumentError GS(point)
                     @test_throws ArgumentError gs_gs_distance(point, (0, 0, 100))
                     @test_throws ArgumentError gs_gs_distance((0, 0, 100), point)
-                    @test_throws ArgumentError ecef_to_geodetic(point)
+                    @test_throws ArgumentError gs_gs_distance(
+                        Val(:ECEF), point, (7e6, 0, 0)
+                    )
                     @test_throws ArgumentError eci_to_ecef(point; time=JD_J2000)
                     @test_throws ArgumentError eci_to_geodetic(point; time=JD_J2000)
                     @test_throws ArgumentError light_at_point(point, JD_J2000)
@@ -105,8 +122,7 @@ end
                     )
                 end
                 @test_throws ArgumentError validate_coordinates(coords...)
-                @test_throws ArgumentError geodetic_to_ecef(coords...)
-                @test_throws ArgumentError ecef_to_geodetic(coords...)
+                @test_throws ArgumentError GS(coords...)
                 @test_throws ArgumentError eci_to_ecef(coords...; time=JD_J2000)
                 @test_throws ArgumentError eci_to_geodetic(coords...; time=JD_J2000)
             end
@@ -136,57 +152,51 @@ end
 
                 for point in (coords, SVector(coords))
                     @test_throws ArgumentError light_at_point(point, JD_J2000)
+                    @test_throws ArgumentError GS(point)
                 end
             end
         end
     end
 
-    @testset "coordinate input forms" begin
+    @testset "GS" begin
+        gs = GS(1, 2.0f0, 3 // 1)
+        @test gs === GS(1.0, 2.0, 3.0)
+        @test (gs.latitude_rad, gs.longitude_rad, gs.height_m) === (1.0, 2.0, 3.0)
+        @test GS(1, 2) === GS(1.0, 2.0, 0.0)
+        @test GS((1, 2)) === GS(SVector(1, 2)) === GS(1, 2)
+        @test GS((1, 2, 3)) === GS(SVector(1, 2, 3)) === GS(1, 2, 3)
+        @test GS(gs) === gs
+        # Angles are stored as given, without normalization.
+        @test GS(4π, -3π).longitude_rad == -3π
+        # Stations compare and hash by value.
+        @test length(unique([GS(0, 0), GS(0.0, 0.0, 0.0), GS(0, 0, 1)])) == 2
+        @test_throws MethodError GS(1)
+        @test_throws MethodError GS((1, 2, 3, 4))
+    end
+
+    @testset "conversions shared with SatelliteToolbox" begin
         geometry = QuantumSatelliteTools.AstronomyGeometry
         upstream = SatelliteToolboxTransformations
+        # One function serves both packages, so loading both leaves the names usable.
+        @test geometry.geodetic_to_ecef === upstream.geodetic_to_ecef
+        @test geometry.ecef_to_geodetic === upstream.ecef_to_geodetic
+        round_trip = SharedConversionNames.station_round_trip(GS(0.5, -1.0, 250))
+        @test all(isapprox.(round_trip, (0.5, -1.0, 250); atol=1e-6))
+
         for ellipsoid in (WGS84_ELLIPSOID, Ellipsoid(6378137, 1 / 298.257222101))
             station = (π / 4, -π / 3, 100.0)
             expected_ecef = upstream.geodetic_to_ecef(station...; ellipsoid=ellipsoid)
-            expected_geodetic = upstream.ecef_to_geodetic(
-                expected_ecef; ellipsoid=ellipsoid
-            )
-            for input in (station, collect(station), view(collect(station), :))
-                @test geometry.geodetic_to_ecef(input; ellipsoid=ellipsoid) ≈ expected_ecef
+            for input in (station, SVector(station))
+                @test geodetic_to_ecef(GS(input); ellipsoid=ellipsoid) == expected_ecef
             end
-            @test geometry.geodetic_to_ecef(station...; ellipsoid=ellipsoid) ≈ expected_ecef
-
-            coordinates = collect(expected_ecef)
-            for input in (Tuple(coordinates), coordinates, view(coordinates, :))
-                @test all(
-                    isapprox.(
-                        geometry.ecef_to_geodetic(input; ellipsoid=ellipsoid),
-                        expected_geodetic,
-                    ),
-                )
-            end
-            @test all(
-                isapprox.(
-                    geometry.ecef_to_geodetic(coordinates...; ellipsoid=ellipsoid),
-                    expected_geodetic,
-                ),
-            )
+            @test geodetic_to_ecef(GS(station...); ellipsoid=ellipsoid) == expected_ecef
         end
 
-        @test geometry.geodetic_to_ecef([0.0, 0.0]) == geometry.geodetic_to_ecef((0, 0))
-        for coordinates in (Float64[], [0.0], zeros(4))
-            @test_throws ArgumentError geometry.geodetic_to_ecef(coordinates)
-            @test_throws ArgumentError geometry.ecef_to_geodetic(coordinates)
-        end
-        @test_throws ArgumentError geometry.ecef_to_geodetic(zeros(2))
-
-        for T in (Float32, Float64, BigFloat)
-            for bad in (T(NaN), T(Inf), T(-Inf)), component in 1:3
-                coordinates = zeros(T, 3)
-                coordinates[component] = bad
-                @test_throws ArgumentError geometry.geodetic_to_ecef(coordinates)
-                @test_throws ArgumentError geometry.ecef_to_geodetic(coordinates)
-            end
-        end
+        # A station's height defaults to zero.
+        @test geodetic_to_ecef(GS(0.3, 0.4)) == geodetic_to_ecef(GS(0.3, 0.4, 0))
+        # SatelliteToolbox's own methods still answer for numbers and vectors.
+        @test geodetic_to_ecef(0.3, 0.4, 5.0) == geodetic_to_ecef(GS(0.3, 0.4, 5))
+        @test geodetic_to_ecef([0.3, 0.4, 5.0]) == geodetic_to_ecef(GS(0.3, 0.4, 5))
     end
 
     @testset "geodetic_to_ecef" begin
@@ -255,14 +265,14 @@ end
         #! format: on
 
         @testset "$(case.label)" for case in cases
-            result = geodetic_to_ecef(case.coords)
+            result = geodetic_to_ecef(GS(case.coords))
             @test all(
                 isapprox.(result, Tuple(case.expected); atol=case.atol, rtol=case.rtol)
             )
         end
 
         @testset "origin" begin
-            ecef = geodetic_to_ecef((0, 0, 0))
+            ecef = geodetic_to_ecef(GS(0, 0, 0))
             expected_ecef = [SEMIMAJOR_RADIUS, 0, 0]
 
             @test ecef isa AbstractVector
@@ -274,29 +284,29 @@ end
         end
 
         @testset "180° = -180°" begin
-            ecef_180 = geodetic_to_ecef((0.0, π, 0.0))
-            ecef_neg_180 = geodetic_to_ecef((0.0, -π, 0.0))
+            ecef_180 = geodetic_to_ecef(GS(0.0, π, 0.0))
+            ecef_neg_180 = geodetic_to_ecef(GS(0.0, -π, 0.0))
 
             @test all(isapprox.(ecef_180, ecef_neg_180; atol=1e-8, rtol=1e-9))
         end
 
         @testset "359° = -1°" begin
-            ecef_359 = geodetic_to_ecef((0.0, deg2rad(359), 0.0))
-            ecef_neg_1 = geodetic_to_ecef((0.0, deg2rad(-1), 0.0))
+            ecef_359 = geodetic_to_ecef(GS(0.0, deg2rad(359), 0.0))
+            ecef_neg_1 = geodetic_to_ecef(GS(0.0, deg2rad(-1), 0.0))
 
             @test all(isapprox.(ecef_359, ecef_neg_1; rtol=1e-9))
         end
 
         @testset "450° = 90°" begin
-            ecef_450 = geodetic_to_ecef((0.0, 5π / 2, 0.0))
-            ecef_90 = geodetic_to_ecef((0.0, π / 2, 0.0))
+            ecef_450 = geodetic_to_ecef(GS(0.0, 5π / 2, 0.0))
+            ecef_90 = geodetic_to_ecef(GS(0.0, π / 2, 0.0))
 
             @test all(isapprox.(ecef_450, ecef_90; atol=1e-8, rtol=1e-9))
         end
 
         @testset "different ellipsoid" begin
             ecef = geodetic_to_ecef(
-                (deg2rad(39), deg2rad(-77), 100.0),
+                GS(deg2rad(39), deg2rad(-77), 100.0);
                 ellipsoid=Ellipsoid(6378137, 1 / 298.257222101),
             )
             expected_ecef = [1_116_523.199860, -4_836_193.303272, 3_992_379.954685]
@@ -375,14 +385,14 @@ end
         #! format: on
 
         @testset "$(case.label)" for case in cases
-            result = ecef_to_geodetic(case.coords)
+            result = ecef_to_geodetic(SVector(case.coords))
             @test all(
                 isapprox.(result, Tuple(case.expected); atol=case.atol, rtol=case.rtol)
             )
         end
 
         @testset "geodetic origin" begin
-            geodetic = ecef_to_geodetic((SEMIMAJOR_RADIUS, 0.0, 0.0))
+            geodetic = ecef_to_geodetic(SVector(SEMIMAJOR_RADIUS, 0.0, 0.0))
             expected_geodetic = [0, 0, 0]
 
             @test geodetic isa Tuple
@@ -394,10 +404,10 @@ end
         end
 
         @testset "geocenter" begin
-            geodetic1 = [ecef_to_geodetic((0.0, 0.0, 0.0))...]
-            geodetic2 = [ecef_to_geodetic((0.0, 0.0, 0.0))...]
+            geodetic1 = [ecef_to_geodetic(SVector(0.0, 0.0, 0.0))...]
+            geodetic2 = [ecef_to_geodetic(SVector(0.0, 0.0, 0.0))...]
 
-            @test_nowarn ecef_to_geodetic((0.0, 0.0, 0.0))
+            @test_nowarn ecef_to_geodetic(SVector(0.0, 0.0, 0.0))
             @test all(isfinite.(geodetic1))
             @test all(isapprox.(geodetic1, geodetic2; atol=1e-4))
         end
@@ -405,7 +415,7 @@ end
         @testset "different ellipsoid" begin
             geodetic = [
                 ecef_to_geodetic(
-                    (1_116_523.199860, -4_836_193.303272, 3_992_379.954685),
+                    SVector(1_116_523.199860, -4_836_193.303272, 3_992_379.954685);
                     ellipsoid=Ellipsoid(6378137, 1 / 298.257222101),
                 )...,
             ]
@@ -422,7 +432,7 @@ end
                 (-SEMIMAJOR_RADIUS, 0.0, 0.0),
                 # Known boundary: negative signed-zero y can produce longitude -π.
             ]
-            longitudes = [ecef_to_geodetic(point)[2] for point in points]
+            longitudes = [ecef_to_geodetic(SVector(point))[2] for point in points]
 
             @test all(-π < lon <= π for lon in longitudes)
         end
@@ -437,7 +447,9 @@ end
             (π / 4, -2π / 3, 500_000.0),
             (0.7399264780724036, -1.2658364635579926, 80.0),
         ]
-        roundtrips = [ecef_to_geodetic(geodetic_to_ecef(point)) for point in test_points]
+        roundtrips = [
+            ecef_to_geodetic(geodetic_to_ecef(GS(point))) for point in test_points
+        ]
 
         @test all(
             all(isapprox.(point, roundtrip_point; rtol=1e-4)) for
@@ -764,6 +776,16 @@ end
             @test isapprox(dist, expected_dist; rtol=0.01)
         end
 
+        @testset "antipode off the equator" begin
+            # For this pair, rounding puts the cosine of the central angle below -1.
+            gs1 = (deg2rad(-12), deg2rad(-180))
+            gs2 = (deg2rad(12), deg2rad(-180) + π)
+
+            dist = gs_gs_distance(gs1, gs2)
+            mean_radius = (SEMIMAJOR_RADIUS + SEMIMINOR_RADIUS) / 2
+            @test dist ≈ π * mean_radius
+        end
+
         @testset "return type" begin
             gs1, gs2 = (0, 0, 0), (π / 4, π / 4, 0.0)
             dist = gs_gs_distance(gs1, gs2)
@@ -786,6 +808,15 @@ end
             expected_dist = (π / 2) * SEMIMAJOR_RADIUS
 
             @test isapprox(dist, expected_dist; rtol=0.01)
+        end
+
+        @testset "GS input" begin
+            gs1, gs2 = (π / 4, -2π / 3, 100.0), (deg2rad(35), deg2rad(-110), 500.0)
+            dist = gs_gs_distance(gs1, gs2)
+
+            @test gs_gs_distance(GS(gs1), GS(gs2)) == dist
+            @test gs_gs_distance(GS(gs1), gs2) == dist
+            @test gs_gs_distance(Val(:lat_lon), gs1, GS(gs2)) == dist
         end
     end
 
