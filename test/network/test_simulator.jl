@@ -32,8 +32,8 @@ end
     state = Propagators.propagate!(sat, (epoch - sat.sgp4d.epoch) * 86400, OrbitStateVector)
     latitude, longitude, height = ecef_to_geodetic(eci_to_ecef(state; time=epoch))
     station = (latitude, longitude, 0.0)
-    satellite_node = Node(sat, 1, NodeLabel(satellite))
-    station_node = Node(station, 2, NodeLabel(ground_station))
+    satellite_node = Node(sat)
+    station_node = Node(station)
     nodes = [satellite_node, station_node]
 
     @testset "pair selection and link creation" begin
@@ -57,11 +57,7 @@ end
         @test link.node2 === station_node
         @test link.channel.wavelength_nm == 850
 
-        blocked = Node(
-            (-latitude, longitude > 0 ? longitude - π : longitude + π),
-            1,
-            NodeLabel(ground_station),
-        )
+        blocked = Node((-latitude, longitude > 0 ? longitude - π : longitude + π))
         @test simulation.create_link!(
             satellite_node, blocked, Function[(a, b) -> true]; time=epoch
         ) === nothing
@@ -74,6 +70,7 @@ end
 
         # No channel model connects two ground stations, so accepting them is an error.
         station_pair = [station_node, blocked]
+        @test station_pair isa Vector{Node{GS}}
         @test simulation.create_link!(
             station_pair..., Function[simulation.downlink_pairwise_fn]; time=epoch
         ) === nothing
@@ -100,6 +97,17 @@ end
         @test typed_links isa Vector{Link{FreespaceChannel}}
         @test simulation.default_evaluation_fn(typed_links) ≈
             simulation.default_evaluation_fn(links) / 2
+
+        # Each link counts in proportion to the weights of both of its nodes.
+        heavy_satellite = Node(sat; weight=3)
+        light_station = Node(station; weight=0.5)
+        weighted_links = [
+            Link(heavy_satellite, light_station, channel),
+            Link(heavy_satellite, station_node, channel),
+            Link(satellite_node, Node(station; weight=0), channel),
+        ]
+        @test simulation.default_evaluation_fn(weighted_links) ≈
+            (3 * 0.5 + 3 * 1 + 1 * 0) * (diameter / (diameter + 2e-6))^2 * exp(-8)
     end
 
     @testset "step geometry and forwarded options" begin
@@ -117,6 +125,19 @@ end
         @test link.channel.receiver_diameter_m == 0.8
         @test link.channel.wavelength_nm == 850
         @test simulation.simulate_step!(Function[], length, nodes, epoch) == 0
+    end
+
+    @testset "node vector types" begin
+        function count_links(node_vector)
+            return only(simulate!(node_vector, 0, 1; epoch, evaluation_fn=length))
+        end
+        @test nodes isa Vector{Node}
+        @test count_links(nodes) == 1
+        # A vector of one kind of node is concretely typed.
+        satellite_nodes = [satellite_node, Node(sat)]
+        @test satellite_nodes isa Vector{Node{Propagator}}
+        @test count_links(satellite_nodes) == 0
+        @test count_links(view(nodes, 1:2)) == 1
     end
 
     @testset "time sampling" begin
@@ -177,10 +198,7 @@ end
             propagator = Propagators.init(
                 Val(:SGP4), read_tle(TEST_TLES[:ISS]; verify_checksum=false)
             )
-            return [
-                Node(propagator, 1, NodeLabel(satellite)),
-                Node(station, 1, NodeLabel(ground_station)),
-            ]
+            return [Node(propagator), Node(station)]
         end
         first_nodes = fresh_nodes()
         other_nodes = fresh_nodes()
