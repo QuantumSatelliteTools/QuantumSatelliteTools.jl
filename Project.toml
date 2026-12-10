@@ -29,7 +29,7 @@ PyPlot = "d330b81b-6aea-500a-939a-2ce795aea3ee"
 QuantumSatelliteToolsPyPlotExt = ["PyPlot", "PyCall"]
 
 [compat]
-CSV = "0.10.15"
+CSV = "0.10.15, 1"
 Dates = "1.11.0"
 Downloads = "1.6.0"
 GeoDatasets = "0.1.9"
