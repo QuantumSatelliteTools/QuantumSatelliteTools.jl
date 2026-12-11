@@ -14,7 +14,7 @@ Requires Julia 1.12 or later.
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/QuantumSatelliteTools/QuantumSatelliteTools.jl")
+Pkg.add("QuantumSatelliteTools")
 ```
 
 ## Usage
@@ -49,16 +49,17 @@ See `scripts/demo.jl` for a complete constellation comparison.
 
 ## Optional plotting
 
-Install `PyPlot` and `PyCall`, with Matplotlib in PyCall's Python environment:
+Install `PythonPlot` and `PythonCall`. On first use, CondaPkg installs Matplotlib
+and Cartopy into a Python environment of its own, so no separate Python setup is
+needed:
 
 ```julia
 using Pkg
-Pkg.add(["PyPlot", "PyCall"])
+Pkg.add(["PythonPlot", "PythonCall"])
 
-using QuantumSatelliteTools, PyPlot, PyCall
-plotting = Base.get_extension(QuantumSatelliteTools, :QuantumSatelliteToolsPyPlotExt)
+using QuantumSatelliteTools, PythonPlot, PythonCall
+plotting = Base.get_extension(QuantumSatelliteTools, :QuantumSatelliteToolsPythonPlotExt)
 plotting.plot_gses([(0.0, 0.0)])
 ```
 
-`plot_gs_selections` additionally requires Cartopy. Core calculations do not
-require Python. Geographic data may download on first use.
+Core calculations do not require Python. Geographic data may download on first use.

@@ -37,10 +37,9 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v2
-      - name: Install matplotlib dependency
+      - name: Install OpenSSL headers
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-matplotlib
           sudo apt-get install libssl-dev
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
@@ -62,10 +61,9 @@ jobs:
         with:
           version: '1'
       - uses: julia-actions/cache@v2
-      - name: Install matplotlib dependency
+      - name: Install OpenSSL headers
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-matplotlib
           sudo apt-get install libssl-dev
       - name: Configure doc environment
         shell: julia --project=docs --color=yes {0}
