@@ -3,6 +3,7 @@
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://quantumsatellitetools.github.io/QuantumSatelliteTools.jl/stable/)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://quantumsatellitetools.github.io/QuantumSatelliteTools.jl/dev/)
 [![Build Status](https://github.com/QuantumSatelliteTools/QuantumSatelliteTools.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/QuantumSatelliteTools/QuantumSatelliteTools.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/QuantumSatelliteTools/QuantumSatelliteTools.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/QuantumSatelliteTools/QuantumSatelliteTools.jl)
 
 **QuantumSatelliteTools.jl** provides geometry, optical channel models, and network
 simulation tools for studying satellite quantum communication links. It builds on
