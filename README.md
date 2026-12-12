@@ -16,7 +16,7 @@ propagation and coordinate transformations.
 - Ground-station generation and synthetic satellite constellations.
 - Free-space optical loss estimates and time-stepped network evaluation.
 
-See the [documentation](https://quantumsatellitetools.github.io/QuantumSatelliteTools.jl/dev/)
+See the [documentation](https://quantumsatellitetools.github.io/QuantumSatelliteTools.jl/stable/)
 for usage guides and API details.
 
 ## Installation

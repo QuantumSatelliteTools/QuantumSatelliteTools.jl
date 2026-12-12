@@ -1,6 +1,6 @@
 name = "QuantumSatelliteTools"
 uuid = "d86fc70c-de9e-43b7-b4e7-3a87415113cf"
-version = "1.0.0"
+version = "1.0.1"
 authors = ["Albert Williams <albertbpwilliams@gmail.com> and Lucy Gavrich <gavrichlucy@gmail.com>"]
 
 [deps]
