@@ -1,6 +1,6 @@
 using Dates: DateTime
 using Random: Xoshiro, randn
-using Test: @testset, @test, @test_throws, @test_nowarn
+using Test: @testset, @test, @test_throws
 
 using LinearAlgebra: norm
 
@@ -404,12 +404,8 @@ end
         end
 
         @testset "geocenter" begin
-            geodetic1 = [ecef_to_geodetic(SVector(0.0, 0.0, 0.0))...]
-            geodetic2 = [ecef_to_geodetic(SVector(0.0, 0.0, 0.0))...]
-
-            @test_nowarn ecef_to_geodetic(SVector(0.0, 0.0, 0.0))
-            @test all(isfinite.(geodetic1))
-            @test all(isapprox.(geodetic1, geodetic2; atol=1e-4))
+            # Geodetic latitude and longitude are undefined at the ECEF origin.
+            @test_throws DomainError ecef_to_geodetic(SVector(0.0, 0.0, 0.0))
         end
 
         @testset "different ellipsoid" begin

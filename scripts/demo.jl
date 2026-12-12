@@ -1,5 +1,6 @@
 using Pkg
 Pkg.activate(joinpath(@__DIR__, ".."))
+Pkg.instantiate()
 
 using Printf: @printf
 using Statistics: mean

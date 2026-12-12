@@ -14,7 +14,7 @@ using SHA: sha256
 
 using CSV: File
 using JSON: JSON
-using SatelliteToolboxTle: TLE, read_tles, tle_epoch
+using SatelliteToolboxTle: TLE, read_tles, tle_epoch, write_tle
 
 include("CelesTrakCache.jl")
 
@@ -237,10 +237,8 @@ function save_TLEs(
         throw(ArgumentError("cached response SHA-256 does not match its provenance"))
     end
     tles = _parse_celestrak_tles(raw_text)
-    text = join((convert(String, tle) for tle in tles), "\n")
-    if !isempty(text)
-        text *= "\n"
-    end
+    # `write_tle` ends each record with a newline, so records need no separator.
+    text = join(write_tle(String, tle) for tle in tles)
     # Without `Any`, a snapshot with no provenance yields a `Dict{String,Nothing}`
     # that cannot hold the hashes and epochs assigned below.
     provenance = Dict{String,Any}(

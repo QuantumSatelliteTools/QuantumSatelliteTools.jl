@@ -1,18 +1,19 @@
 """
-    QuantumSatelliteToolsPyPlotExt
+    QuantumSatelliteToolsPythonPlotExt
 
-Optional map-plotting utilities, activated when PyPlot and PyCall are loaded.
+Optional map-plotting utilities, activated when PythonPlot and PythonCall are loaded.
 Access this module through `Base.get_extension(QuantumSatelliteTools,
-:QuantumSatelliteToolsPyPlotExt)`. Selection maps additionally require Cartopy.
+:QuantumSatelliteToolsPythonPlotExt)`. CondaPkg installs Matplotlib and the Cartopy
+package that selection maps use.
 """
-module QuantumSatelliteToolsPyPlotExt
+module QuantumSatelliteToolsPythonPlotExt
 
 export plot_gses, plot_gs_selections
 
 using QuantumSatelliteTools.AstronomyGeometry: GS
 using QuantumSatelliteTools.GeographicData: LandSeaMask, land_sea_mask
-using PyCall: pyimport
-using PyPlot: gca, pcolormesh, plt, scatter
+using PythonCall: pyimport
+using PythonPlot: gca, pcolormesh, pyplot, scatter
 
 const PLOT_LAND_SEA_MASK = LandSeaMask('c', 5)
 
@@ -30,7 +31,9 @@ function plot_gses(gses::Vector)
     latitudes_deg = [GS(gs).latitude_rad / π * 180 for gs in gses]
     longitudes_deg = [GS(gs).longitude_rad / π * 180 for gs in gses]
     mask = land_sea_mask(PLOT_LAND_SEA_MASK)
-    pcolormesh(mask[1], mask[2], mask[3]')
+    # PythonCall shares Julia arrays with NumPy instead of copying them, so pass a
+    # plain matrix rather than a lazy adjoint.
+    pcolormesh(mask[1], mask[2], permutedims(mask[3]))
     scatter(longitudes_deg, latitudes_deg; marker="v", color="pink")
     return gca().set_aspect(1)
 end
@@ -45,8 +48,8 @@ Display a Cartopy Plate Carrée map and return Matplotlib's `show` result.
 tuples/static vectors, with latitude/longitude [rad].
 
 Both groups must be nonempty with nonconstant weights; normalize marker areas
-independently. Cartopy must be available in PyCall's Python environment; map
-features may download on first use.
+independently. Cartopy comes from the package's `CondaPkg.toml`; map features may
+download on first use.
 
 See also [`plot_gses`](@ref).
 """
@@ -56,7 +59,7 @@ function plot_gs_selections(
     cartopy_crs = pyimport("cartopy.crs")
     cartopy_features = pyimport("cartopy.feature")
 
-    figure = plt.figure(; figsize=(10, 5))
+    figure = pyplot.figure(; figsize=(10, 5))
     axes = figure.add_subplot(1, 1, 1; projection=cartopy_crs.PlateCarree())
 
     axes.coastlines(; linewidth=0.5)
@@ -109,8 +112,8 @@ function plot_gs_selections(
         zorder=5,
     )
 
-    plt.title("Ground Stations Selected from $(spacing) km Grid")
-    return plt.show()
+    pyplot.title("Ground Stations Selected from $(spacing) km Grid")
+    return pyplot.show()
 end
 
 end

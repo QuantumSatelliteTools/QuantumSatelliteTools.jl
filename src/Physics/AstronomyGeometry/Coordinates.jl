@@ -128,7 +128,7 @@ end
 
 Return the `GS` at a WGS84 ECEF position [m], supplied as three real components in
 a tuple or static vector. Throw `ArgumentError` for nonfinite coordinates or a
-number of components other than three.
+number of components other than three, and `DomainError` at the ECEF origin.
 """
 function _ecef_to_gs(point_ecef::InputGS)
     if length(point_ecef) != 3
