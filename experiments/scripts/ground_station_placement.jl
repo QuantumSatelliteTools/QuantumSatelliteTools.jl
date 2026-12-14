@@ -13,8 +13,7 @@ using Graphs: neighbors, vertices
 using SimpleWeightedGraphs: SimpleWeightedGraph, get_weight
 
 @info "Loading QuantumSatelliteTools"
-using QuantumSatelliteTools.Network:
-    Node, Link, satellite, ground_station, NodeLabel, is_ground_station
+using QuantumSatelliteTools.Network: Node, Link, is_ground_station
 using QuantumSatelliteTools.GroundStations:
     generate_population_center_gses, generate_grid_gses
 using QuantumSatelliteTools.LossCalculation: dB_to_prob, swapping_loss_dB, total_loss_dB
@@ -57,7 +56,7 @@ end
 Check if a `node` is an auxiliary ground station.
 """
 function is_aux_gs(node::Node)
-    return is_ground_station(node) && :aux ∈ node.label.tags
+    return is_ground_station(node) && :aux ∈ node.tags
 end
 
 """
@@ -66,7 +65,7 @@ end
 Check if a `node` is a non-auxiliary ground station.
 """
 function is_non_aux_gs(node::Node)
-    return is_ground_station(node) && :aux ∉ node.label.tags
+    return is_ground_station(node) && :aux ∉ node.tags
 end
 
 """
@@ -275,19 +274,17 @@ function main(;
         @info "Starting scenario" spacing_km = spacing auxiliary_stations = length(aux_gses)
 
         println("Constructing satellite nodes...")
-        sat_nodes = [Node(deepcopy(sat), 0, NodeLabel(satellite)) for sat in satellites]
+        sat_nodes = [Node(deepcopy(sat); weight=0) for sat in satellites]
 
         println("Constructing population center ground station nodes...")
-        pop_gs_nodes = [
-            Node(gs, weight, NodeLabel(ground_station)) for (gs, weight) in pop_center_gses
-        ]
+        pop_gs_nodes = [Node(gs; weight) for (gs, weight) in pop_center_gses]
 
         println("Constructing grid ground station nodes for this scenario...")
         aux_gs_nodes = [
-            Node(aux_gs, 0, NodeLabel(ground_station, Set([:aux]))) for aux_gs in aux_gses
+            Node(aux_gs; weight=0, tags=Set([:aux])) for aux_gs in aux_gses
         ]
 
-        nodes = vcat(sat_nodes, pop_gs_nodes, aux_gs_nodes)
+        nodes = Node[sat_nodes; pop_gs_nodes; aux_gs_nodes]
         sample_count = length(0:step_s:duration_s)
         pair_count = length(nodes) * (length(nodes) - 1) ÷ 2
         @info "Scenario nodes ready" satellites = length(sat_nodes) population_centers = length(
