@@ -14,4 +14,5 @@ include("fixtures/tles.jl")
     include("inputs/test_satellite_catalog.jl")
     include("inputs/test_satellites.jl")
     include("network/test_simulator.jl")
+    include("ext/test_pythonplot_ext.jl")
 end

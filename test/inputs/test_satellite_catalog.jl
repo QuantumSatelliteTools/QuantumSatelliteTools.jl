@@ -4,7 +4,8 @@ using JSON: JSON
 using SHA: sha256
 using Sockets: Sockets, accept, listenany
 using Suppressor: @capture_err
-using SatelliteToolboxTle: TLE, read_tle, read_tles, read_tles_from_file, tle_epoch
+using SatelliteToolboxTle:
+    TLE, read_tle, read_tles, read_tles_from_file, tle_epoch, write_tle
 using SatelliteToolboxPropagators: Propagators
 using SatelliteToolboxBase: OrbitStateVector
 using SatelliteAnalysis: GravityModels, IcgemFile, frozen_orbit
@@ -55,7 +56,7 @@ end
             @test_throws MethodError get_satellite_TLEs(cache)
             iss = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
             hubble = read_tle(TEST_TLES[:Hubble]; verify_checksum=false)
-            response = Ref(convert(String, iss) * "\n" * convert(String, hubble))
+            response = Ref(write_tle(String, iss) * write_tle(String, hubble))
             catalog = """
                 NORAD_CAT_ID,OBJECT_NAME,OPS_STATUS_CODE,OBJECT_TYPE
                 25544,ISS,+,PAY
@@ -147,7 +148,7 @@ end
             @test [t.satellite_number for t in read_tles_from_file(output)] == [25544, 20580]
             @test_throws ArgumentError save_TLEs(cache, output, 25544)
             @test length(urls) == 4
-            response[] = convert(String, iss)
+            response[] = write_tle(String, iss)
             @test only(query(25544)).satellite_number == 25544
             @test endswith(last(urls), "gp.php?CATNR=25544&FORMAT=TLE")
             @test length(urls) == 5  # Share GP directory across group/ID queries.
@@ -203,7 +204,7 @@ end
             @test isempty(get_active_satellites(cache, 12345))
             save_TLEs(cache, output, 12345)
             @test isempty(read(output, String))
-            response[] = convert(String, iss)
+            response[] = write_tle(String, iss)
             @test_throws ArgumentError query(20580)
             response[] = "Invalid query"
             @test_throws ArgumentError query("invalid")
@@ -213,7 +214,7 @@ end
     @testset "local snapshots" begin
         mktempdir() do directory
             tle = read_tle(TEST_TLES[:ISS]; verify_checksum=false)
-            text = convert(String, tle)
+            text = write_tle(String, tle)
             snapshot = joinpath(directory, "snapshot.tle")
             write(snapshot, text)
             io = IOBuffer(text)
@@ -269,7 +270,7 @@ end
     @testset "replacement failures preserve snapshots" begin
         mktempdir() do directory
             now = Ref(10000.0)
-            text = convert(String, read_tle(TEST_TLES[:ISS]; verify_checksum=false))
+            text = write_tle(String, read_tle(TEST_TLES[:ISS]; verify_checksum=false))
             response = Ref(text)
             function transport(url, io)
                 if endswith(url, "jsonDir.php")
@@ -317,7 +318,7 @@ end
             fail_directory = Ref(false)
             revision = Ref("v1")
             calls = Ref(0)
-            response = convert(String, read_tle(TEST_TLES[:ISS]; verify_checksum=false))
+            response = write_tle(String, read_tle(TEST_TLES[:ISS]; verify_checksum=false))
             function transport(url, io)
                 calls[] += 1
                 if endswith(url, "jsonDir.php")
@@ -375,7 +376,7 @@ end
     @testset "export without provenance" begin
         mktempdir() do directory
             cache = CelesTrakCache(directory)
-            text = convert(String, read_tle(TEST_TLES[:ISS]; verify_checksum=false))
+            text = write_tle(String, read_tle(TEST_TLES[:ISS]; verify_checksum=false))
             source = joinpath(directory, "gp-stations.data")
             write(source, text)
             output = joinpath(directory, "saved.tle")

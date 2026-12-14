@@ -13,6 +13,8 @@ intersection and the stations are not both on the surface. Otherwise, use a
 spherical great-circle distance with radius `(SEMIMAJOR_RADIUS + SEMIMINOR_RADIUS) / 2`.
 Heights within 5 m of zero count as surface locations for this choice.
 Convert coordinates to `Float64`; throw `ArgumentError` for nonfinite coordinates.
+With `Val(:ECEF)`, throw `DomainError` at the ECEF origin, which has no geodetic
+coordinates.
 
 See also [`geodetic_to_ecef`](@ref), [`ellipsoid_line_intersection`](@ref).
 """

@@ -1,0 +1,4 @@
+# Python packages for the optional PythonPlot extension. PythonPlot's own
+# CondaPkg.toml provides Matplotlib; Cartopy draws `plot_gs_selections` maps.
+[deps]
+cartopy = ""

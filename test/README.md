@@ -11,10 +11,10 @@ With Julia 1.12 or later, run from the repository root:
 julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-`Pkg.test` installs the test-only dependencies (Suppressor and the Sockets
-standard library) declared in `Project.toml`. The runner loads shared TLE fixtures
-in `fixtures/tles.jl` before including the domain-grouped files under `physics/`,
-`inputs/`, and `network/`.
+`Pkg.test` installs the test-only dependencies (PythonCall, PythonPlot, Suppressor
+and the Sockets standard library) declared in `Project.toml`. The runner loads
+shared TLE fixtures in `fixtures/tles.jl` before including the domain-grouped files
+under `physics/`, `inputs/`, `network/`, and `ext/`.
 
 ## Scope and dependencies
 
@@ -26,8 +26,10 @@ in `fixtures/tles.jl` before including the domain-grouped files under `physics/`
 Satellite tests use local TLE fixtures and make no catalog requests; the default
 downloader is checked against a server on the local machine. Geographic
 tests use GeoDatasets land-sea masks, which may require a download on first use.
-Plotting, fresh-process loading, and module-structure checks are outside the
-suite's scope.
+Fresh-process loading and module-structure checks are outside the suite's scope.
+The plotting extension has a smoke test only: it draws both maps off screen and
+checks the figures, not the images. On first run, CondaPkg downloads Matplotlib and
+Cartopy for it.
 
 ## Model coverage
 
@@ -53,5 +55,5 @@ julia --project=. -e 'using Pkg; Pkg.test(; coverage=true)'
 ```
 
 Julia writes `.cov` files beside instrumented files in the working directory.
-Coverage reflects executed statements and excludes the deferred functionality
-and plotting extension; it does not validate the underlying physical models.
+Coverage reflects executed statements and excludes the deferred functionality; it
+does not validate the underlying physical models.

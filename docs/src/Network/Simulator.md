@@ -8,6 +8,8 @@ CurrentModule = QuantumSatelliteTools
 QuantumSatelliteTools.Simulator
 ```
 
+This example reads the epoch with `Propagators.epoch` from `SatelliteToolboxPropagators`. Add that package to your environment with `Pkg.add("SatelliteToolboxPropagators")`.
+
 ```julia
 using SatelliteToolboxPropagators: Propagators
 using QuantumSatelliteTools.Network

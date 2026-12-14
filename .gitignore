@@ -1,7 +1,4 @@
-Manifest*.toml
+/Manifest*.toml
 /docs/Manifest*.toml
 /docs/build/
-/experiments/data/
-/experiments/plots/
-/experiments/_research/
 /.vscode/
